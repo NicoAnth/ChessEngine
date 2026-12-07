@@ -1,12 +1,17 @@
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 import uuid
 
 from ..config import PROFILE_DIR
 from ..schemas import GameRecord, StoredProfile
+
+
+def _now_iso() -> str:
+    """Current UTC time as ISO-8601 (timezone-aware; utcnow() is deprecated)."""
+    return datetime.now(timezone.utc).isoformat()
 
 class ProfileManager:
     def __init__(self, directory: Path = PROFILE_DIR):
@@ -72,7 +77,7 @@ class ProfileManager:
                 "total_games": len(existing.get("games", [])),
             }
 
-        now = datetime.utcnow().isoformat()
+        now = _now_iso()
         raw = StoredProfile(
             username=username, created_at=now, updated_at=now
         ).model_dump(mode="json")
@@ -94,7 +99,7 @@ class ProfileManager:
             if k not in ["games", "username", "created_at"]: # Protect core fields
                 profile[k] = v
         
-        profile["updated_at"] = datetime.utcnow().isoformat()
+        profile["updated_at"] = _now_iso()
         self._save_raw(username, profile)
         return profile
 
@@ -111,8 +116,8 @@ class ProfileManager:
         if not profile:
             profile = {
                 "username": username,
-                "created_at": datetime.utcnow().isoformat(),
-                "updated_at": datetime.utcnow().isoformat(),
+                "created_at": _now_iso(),
+                "updated_at": _now_iso(),
                 "games": [],
             }
 
@@ -138,7 +143,7 @@ class ProfileManager:
 
         game_record = GameRecord(
             id=str(uuid.uuid4()),
-            imported_at=datetime.utcnow().isoformat(),
+            imported_at=_now_iso(),
             event=headers.get("Event"),
             site=headers.get("Site"),
             date=headers.get("Date") or headers.get("UTCDate"),
@@ -161,7 +166,7 @@ class ProfileManager:
         ).model_dump(mode="json")
 
         profile.setdefault("games", []).append(game_record)
-        profile["updated_at"] = datetime.utcnow().isoformat()
+        profile["updated_at"] = _now_iso()
         self._save_raw(username, profile)
 
     def format_time_control(self, tc_raw: Optional[str]) -> str:

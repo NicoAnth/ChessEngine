@@ -2,7 +2,7 @@ import logging
 import requests
 import json
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -190,7 +190,7 @@ class LichessService:
 
         last_move_at = int(game.get("lastMoveAt", 0) or 0)
         if last_move_at > 0:
-            date_value = datetime.utcfromtimestamp(last_move_at / 1000).strftime("%Y.%m.%d")
+            date_value = datetime.fromtimestamp(last_move_at / 1000, tz=timezone.utc).strftime("%Y.%m.%d")
         else:
             date_value = "????.??.??"
 
