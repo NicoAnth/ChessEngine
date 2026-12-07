@@ -17,6 +17,8 @@ from ..managers.profile_manager import profile_manager
 from ..managers.engine_manager import EngineManager
 from ..managers.batch_manager import batch_manager
 from ..services.analysis import (
+    LIVE_DEPTH,
+    MATE_SCORE,
     compute_move_insight,
     analyze_pgn,
     parse_games,
@@ -105,7 +107,7 @@ def play_best_move(request: MoveRequest):
         raise HTTPException(status_code=503, detail="Chess engine not available")
 
     try:
-        best_move = engine_instance.get_best_move(game.board, depth=15)
+        best_move = engine_instance.get_best_move(game.board, depth=LIVE_DEPTH)
 
         if best_move and best_move in game.board.legal_moves:
             board_before = game.board.copy()
@@ -149,7 +151,7 @@ def analyze_game(request: MoveRequest):
         raise HTTPException(status_code=503, detail="Chess engine not available")
 
     try:
-        info = engine_instance.analyze_position(game.board, depth=15)
+        info = engine_instance.analyze_position(game.board, depth=LIVE_DEPTH)
         score_str = "0.00"
 
         pov_score = info.get("score")
@@ -159,7 +161,7 @@ def analyze_game(request: MoveRequest):
             if mate is not None:
                 score_str = f"#{mate}"
             else:
-                cp = white_score.score(mate_score=10000)
+                cp = white_score.score(mate_score=MATE_SCORE)
                 if cp is not None:
                     score_str = f"{cp / 100:.2f}"
 

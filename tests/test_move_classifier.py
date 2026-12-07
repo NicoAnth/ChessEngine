@@ -26,7 +26,7 @@ def test_win_probability_monotonic():
 
 def test_opening_move_is_theory():
     cls, _q = mc.classify_move(
-        player_move_rank=0, score_diff_from_best=0.0,
+        player_move_rank=0,
         position_complexity=0.0, is_opening_move=True,
     )
     assert cls == "Théorie"
@@ -34,7 +34,7 @@ def test_opening_move_is_theory():
 
 def test_best_move():
     cls, q = mc.classify_move(
-        player_move_rank=0, score_diff_from_best=0.0, position_complexity=0.0,
+        player_move_rank=0, position_complexity=0.0,
     )
     assert cls == "Meilleur coup"
     assert q == 1.0
@@ -43,7 +43,7 @@ def test_best_move():
 def test_blunder():
     # Rang non optimal + chute d'évaluation forte -> "Grosse erreur", qualité basse.
     cls, q = mc.classify_move(
-        player_move_rank=3, score_diff_from_best=-10.0, position_complexity=0.0,
+        player_move_rank=3, position_complexity=0.0,
         prev_score=5.0, score_after=-5.0, best_score=5.0,
     )
     assert cls == "Grosse erreur"

@@ -7,9 +7,12 @@ Supports multiple engine instances for parallel analysis.
 import chess
 import chess.engine
 import contextlib
+import logging
 import threading
 import queue
 from src.utils import config
+
+logger = logging.getLogger(__name__)
 
 class EngineInstance:
     """Represents a single Stockfish engine instance."""
@@ -36,12 +39,11 @@ class EngineInstance:
             options["Hash"] = hash_mb
         try:
             self.engine.configure(options)
-            print(f"Engine configured with {threads} thread(s), Hash={hash_mb}MB")
+            logger.info("Engine configured with %s thread(s), Hash=%sMB", threads, hash_mb)
         except Exception as e:
-            print(f"Could not configure engine: {e}")
+            logger.warning("Could not configure engine: %s", e)
 
         self.lock = threading.Lock()
-        self.in_use = False
 
     def analyze_position(self, board, depth=None, multipv=None):
         """Analyze the current board position.
@@ -113,12 +115,12 @@ class EngineManager:
             size = config.ENGINE_ANALYSIS.get("pool_size", 4)
         self.size = max(1, int(size))
 
-        print(f"Initializing engine pool: {self.size} instance(s)...")
+        logger.info("Initializing engine pool: %d instance(s)...", self.size)
         self._all = [EngineInstance(engine_path) for _ in range(self.size)]
         self._available = queue.Queue()
         for inst in self._all:
             self._available.put(inst)
-        print(f"Engine pool ready: {self.size} instance(s)")
+        logger.info("Engine pool ready: %d instance(s)", self.size)
 
     def acquire(self, timeout=None):
         """Block until an engine instance is free, then reserve it."""
@@ -140,7 +142,7 @@ class EngineManager:
     def analyze_position(self, board, depth=None, multipv=None):
         """Analyze a position on any free instance (leased then returned)."""
         if depth is None:
-            depth = config.ENGINE_ANALYSIS["default_depth"]
+            depth = config.ENGINE_ANALYSIS["analysis_depth"]
         if multipv is None:
             multipv = config.ENGINE_ANALYSIS["multipv"]
         with self.lease() as inst:
@@ -149,14 +151,9 @@ class EngineManager:
     def get_best_move(self, board, depth=None):
         """Get the best move on any free instance (leased then returned)."""
         if depth is None:
-            depth = config.ENGINE_ANALYSIS["default_depth"]
+            depth = config.ENGINE_ANALYSIS["live_depth"]
         with self.lease() as inst:
             return inst.get_best_move(board, depth)
-
-    def format_score(self, score_obj):
-        """Convert a score object to a human-readable string (e.g. '+1.20')."""
-        score = score_obj.white().score(mate_score=config.ENGINE_ANALYSIS["mate_score"]) / 100
-        return f"+{abs(score):.2f}" if score > 0 else f"-{abs(score):.2f}"
 
     def quit(self):
         """Safely shut down every engine process in the pool."""

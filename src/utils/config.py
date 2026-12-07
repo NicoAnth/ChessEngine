@@ -1,19 +1,18 @@
 """
 Analysis configuration for the chess engine core (shared with the web backend).
 
-The Tkinter desktop app was removed; this module is intentionally UI-free
-(no tkinter import, no colors/fonts) so it can be imported by the web backend.
+Single source of truth for every engine / classification constant: the web
+services read these values instead of hardcoding their own. UI-free on purpose
+(no colors/fonts) so it can be imported anywhere.
 """
 import os
 
 # Engine analysis settings
 ENGINE_ANALYSIS = {
-    "default_depth": 15,          # Standard depth for position analysis
-    "detailed_depth": 20,         # Deeper analysis for detailed evaluations
-    "tactical_depth": 16,         # Depth for tactical sequences
+    "analysis_depth": 16,         # Move insights + PGN/batch import (the reference analysis)
+    "live_depth": 15,             # Live endpoints: engine move (/game/bestmove), eval (/game/analyze)
     "multipv": 3,                 # Number of alternative moves to consider
-    "mate_score": 10000,          # Score value assigned to checkmate
-    "analysis_threads": max(1, min(os.cpu_count() // 2, 4)),  # half the cores, capped at 4
+    "mate_score": 10000,          # Centipawn value assigned to a forced mate
     "engine_threads_per_instance": 1,  # threads used by each Stockfish instance
     "hash_mb": int(os.environ.get("STOCKFISH_HASH_MB", "64")),  # transposition table size per instance
     # Concurrent Stockfish instances for batch/parallel analysis. Default tuned for
@@ -29,8 +28,5 @@ MOVE_CLASSIFICATION = {
     "bon_coup_threshold": 0.05,
     "imprecision_threshold": 0.10,
     "erreur_threshold": 0.20,
-    "position_improvement_threshold": 0.15,  # for "Super coup"
-    "only_move_eval_drop": 0.4,              # for "only good move" detection
-    "sacrifice_threshold": 1,                # material value counted as a sacrifice
-    "winning_position_threshold": 0.85,      # win probability considered "winning"
+    "only_move_eval_drop": 0.4,              # for "only good move" detection ("Super coup")
 }

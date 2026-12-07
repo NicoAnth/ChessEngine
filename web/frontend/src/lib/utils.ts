@@ -10,7 +10,6 @@ export function cn(...inputs: ClassValue[]) {
 const CLASSIFICATION_COLORS: Record<string, string> = {
   'Théorie': '#A78BFA',
   'Super coup': '#00E5FF',
-  'Coup brillant': '#D500F9',
   'Meilleur coup': '#3BD97B',
   'Excellent': '#6BE29B',
   'Bon coup': '#8EF0B5',
@@ -27,7 +26,6 @@ export function getClassificationColor(classification: string): string {
 const CLASSIFICATION_LABELS: Record<string, string> = {
   'Théorie': 'Book',
   'Super coup': 'Super',
-  'Coup brillant': 'Brilliant',
   'Meilleur coup': 'Best',
   'Excellent': 'Excellent',
   'Bon coup': 'Good',

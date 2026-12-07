@@ -4,10 +4,9 @@ from typing import List, Dict, Any
 _EARLY_GAME_END_PLY = 30   # End of move 15
 _MID_GAME_END_PLY   = 80   # End of move 40
 
-_GOOD_CLASSIFICATIONS      = {"Meilleur coup", "Excellent", "Bon coup", "Super coup", "Coup brillant"}
+_GOOD_CLASSIFICATIONS      = {"Meilleur coup", "Excellent", "Bon coup", "Super coup"}
 _BAD_CLASSIFICATIONS       = {"Erreur", "Grosse erreur"}
-_INACCURACY_CLASSIFICATIONS = {"Imprécision"}
-_BRILLIANT_CLASSIFICATIONS  = {"Super coup", "Coup brillant"}
+_BRILLIANT_CLASSIFICATIONS  = {"Super coup"}
 
 
 def _median(values: list) -> float:

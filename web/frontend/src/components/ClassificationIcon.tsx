@@ -47,23 +47,6 @@ function StarburstIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
-/** Coup brillant — faceted diamond */
-function DiamondIcon({ size = 16, className, style }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} style={style}>
-      <path d="M6 3h12l4 6-10 13L2 9z" fill="currentColor" opacity="0.15" />
-      <path
-        d="M6 3h12l4 6-10 13L2 9z"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path d="M2 9h20" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M10 3l-2 6 4 13 4-13-2-6" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" opacity="0.6" />
-    </svg>
-  );
-}
-
 /** Meilleur coup — bold checkmark in rounded circle */
 function BestMoveIcon({ size = 16, className, style }: IconProps) {
   return (
@@ -168,7 +151,6 @@ function BlunderIcon({ size = 16, className, style }: IconProps) {
 const ICON_MAP: Record<string, React.ComponentType<IconProps>> = {
   'Théorie': BookIcon,
   'Super coup': StarburstIcon,
-  'Coup brillant': DiamondIcon,
   'Meilleur coup': BestMoveIcon,
   'Excellent': ExcellentIcon,
   'Bon coup': GoodMoveIcon,

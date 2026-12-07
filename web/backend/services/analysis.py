@@ -6,15 +6,21 @@ import chess.pgn
 
 from src.core.chess_game import ChessGame
 from src.analysis.move_classifier import MoveClassifier
+from src.utils import config
 from ..managers.engine_manager import EngineManager
 
-# Analysis parameters (single source of truth for both the live and batch paths).
-ANALYSIS_DEPTH = 16
-ANALYSIS_MULTIPV = 3
-MATE_SCORE = 10000
+# Analysis parameters, read from the core config (single source of truth).
+ANALYSIS_DEPTH = config.ENGINE_ANALYSIS["analysis_depth"]
+LIVE_DEPTH = config.ENGINE_ANALYSIS["live_depth"]
+ANALYSIS_MULTIPV = config.ENGINE_ANALYSIS["multipv"]
+MATE_SCORE = config.ENGINE_ANALYSIS["mate_score"]
 
-# Singleton instances for helpers can be created here
 move_classifier = MoveClassifier()
+
+
+def _pawns(analysis: Dict[str, Any]) -> float:
+    """White-POV score of one engine analysis line, in pawns (mate -> MATE_SCORE)."""
+    return analysis["score"].white().score(mate_score=MATE_SCORE) / 100
 
 
 def degraded_insight(
@@ -56,56 +62,32 @@ def build_insight(
     move_num = (len(board_before.move_stack) // 2) + 1
     san = board_before.san(move)
 
-    # Score change (mate_score matches the engine config).
-    prev_score_white = alt_info[0]["score"].white().score(mate_score=MATE_SCORE) / 100
-    score_after_white = after_list[0]["score"].white().score(mate_score=MATE_SCORE) / 100
+    # Scores from the mover's point of view (the engine reports White's).
+    sign = 1 if side == "White" else -1
+    prev_score = sign * _pawns(alt_info[0])
+    score_after = sign * _pawns(after_list[0])
+    best_score = prev_score  # the best line's score IS the position's score before the move
 
-    if side == "White":
-        prev_score = prev_score_white
-        score_after = score_after_white
-    else:
-        prev_score = -prev_score_white
-        score_after = -score_after_white
-
+    # Rank of the played move among the engine's top lines (-1 = not in the list).
     player_move_rank = -1
-    player_move_score = score_after
-    best_score = None
+    for idx, analysis in enumerate(alt_info):
+        if analysis.get("pv") and analysis["pv"][0] == move:
+            player_move_rank = idx
+            break
+
     top_moves_eval_drop = 0.0
     position_complexity = 0.0
+    if len(alt_info) > 1:
+        top_moves_eval_drop = abs(_pawns(alt_info[0]) - _pawns(alt_info[1]))
+        position_complexity = max(0.0, min(1.0, 1.0 - (top_moves_eval_drop / 2)))
 
-    if alt_info:
-        top_score_white = alt_info[0]["score"].white().score(mate_score=MATE_SCORE) / 100
-        best_score = top_score_white if side == "White" else -top_score_white
-
-        for idx, analysis in enumerate(alt_info):
-            if "pv" in analysis and analysis["pv"] and analysis["pv"][0] == move:
-                player_move_rank = idx
-                move_score_white = analysis["score"].white().score(mate_score=MATE_SCORE) / 100
-                player_move_score = move_score_white if side == "White" else -move_score_white
-                break
-
-        if len(alt_info) > 1:
-            top = alt_info[0]["score"].white().score(mate_score=MATE_SCORE) / 100
-            second = alt_info[1]["score"].white().score(mate_score=MATE_SCORE) / 100
-            top_moves_eval_drop = abs(top - second)
-            position_complexity = max(0.0, min(1.0, 1.0 - (top_moves_eval_drop / 2)))
-
-    score_diff_from_best = 0.0
-    if best_score is not None:
-        score_diff_from_best = player_move_score - best_score
-
-    # Detect capture and sacrifice for classification
     is_capture = board_before.is_capture(move)
-    is_sacrifice = move_classifier.is_move_sacrifice(board_before, move)
 
     classification, move_quality = move_classifier.classify_move(
         player_move_rank=player_move_rank if player_move_rank >= 0 else 3,
-        score_diff_from_best=score_diff_from_best,
         position_complexity=position_complexity,
         prev_score=prev_score,
         score_after=score_after,
-        is_capture=is_capture,
-        is_sacrifice=is_sacrifice,
         top_moves_eval_drop=top_moves_eval_drop,
         best_score=best_score,
         is_opening_move=is_opening_move,
@@ -145,7 +127,6 @@ def build_insight(
         "position_complexity": round(float(position_complexity), 3),
         "top_moves_eval_drop": round(float(top_moves_eval_drop), 3),
         "is_capture": is_capture,
-        "is_sacrifice": is_sacrifice,
         "is_critical": is_critical,
     }
 
@@ -278,12 +259,8 @@ def parse_games(text: str) -> List[Any]:
 
 def new_imported_game(parsed) -> ChessGame:
     """Build a ChessGame positioned at the PGN's starting position, opening reset."""
-    game = ChessGame()
-    game.reset()
+    game = ChessGame()  # fresh board, opening detector reset
     game.board = parsed.board().copy(stack=False)
-    game.last_move = None
-    game.opening_detector.reset()
-    game.current_opening = None
     return game
 
 

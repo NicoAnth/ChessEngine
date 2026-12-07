@@ -586,7 +586,6 @@ const CLASSIFICATION_ORDER = [
   'Bon coup',
   'Théorie',
   'Super coup',
-  'Coup brillant',
   'Imprécision',
   'Erreur',
   'Grosse erreur',
