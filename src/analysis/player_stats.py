@@ -5,16 +5,18 @@ Handles statistics, accuracy metrics, and performance evaluation for player move
 
 import math
 
+from src.analysis.classifications import ANALYSED, Classification
+
+
 class PlayerStats:
     """Calculates statistics and metrics for player performance."""
-    
-    def __init__(self):
-        """Initialize the player statistics calculator."""
-        pass
-    
+
     def calculate_player_stats(self, evaluations):
         """
         Calculate player statistics focusing on move quality and accuracy.
+
+        Moves without an engine analysis (Classification.UNKNOWN, degraded mode)
+        are left out: counting them as errors would invent a near-zero accuracy.
 
         Args:
             evaluations: List of move evaluation dictionaries
@@ -22,8 +24,11 @@ class PlayerStats:
         Returns:
             Dictionary with player statistics
         """
+        evaluations = [ev for ev in evaluations if ev.get("classification") in ANALYSED]
+        counts = {label: 0 for label in ANALYSED}
+
         if not evaluations:
-             # Return default zero/empty stats
+            # Return default zero/empty stats
             return {
                 "precision": 0.0,
                 "accuracy": 0.0,
@@ -34,26 +39,13 @@ class PlayerStats:
                 "consistency": 0.0,
                 "t1_accuracy": 0.0,
                 "t2_accuracy": 0.0,
-                "counts": {
-                    "Meilleur coup": 0, "Excellent": 0, "Bon coup": 0,
-                    "Imprécision": 0, "Erreur": 0, "Grosse erreur": 0,
-                    "Super coup": 0, "Théorie": 0
-                },
+                "counts": counts,
                 "total_moves": 0
             }
 
         # --- Calculate Counts ---
-        counts = {
-            "Meilleur coup": 0, "Excellent": 0, "Bon coup": 0,
-            "Imprécision": 0, "Erreur": 0, "Grosse erreur": 0,
-            "Super coup": 0, "Théorie": 0
-        }
-        for eval in evaluations:
-            classification = eval["classification"]
-            if classification in counts:
-                counts[classification] += 1
-            else:
-                counts["Erreur"] += 1 # Fallback
+        for ev in evaluations:
+            counts[ev["classification"]] += 1
 
         # --- Calculate Accuracy based on Average Expected Points Loss ---
         move_qualities = [eval.get("move_quality", 0) for eval in evaluations]

@@ -5,6 +5,7 @@ import chess
 import chess.pgn
 
 from src.core.chess_game import ChessGame
+from src.analysis.classifications import Classification
 from src.analysis.move_classifier import MoveClassifier
 from src.utils import config
 from ..managers.engine_manager import EngineManager
@@ -35,7 +36,7 @@ def degraded_insight(
         "side": side,
         "san": board_before.san(move),
         "uci": move.uci(),
-        "classification": "Inconnu",
+        "classification": Classification.UNKNOWN,
         "move_quality": 0.5,
         "score_before": 0.0,
         "score_after": 0.0,

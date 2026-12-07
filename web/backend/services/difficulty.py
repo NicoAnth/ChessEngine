@@ -1,12 +1,14 @@
 import math
 from typing import List, Dict, Any
 
+from src.analysis.classifications import Classification as C
+
 _EARLY_GAME_END_PLY = 30   # End of move 15
 _MID_GAME_END_PLY   = 80   # End of move 40
 
-_GOOD_CLASSIFICATIONS      = {"Meilleur coup", "Excellent", "Bon coup", "Super coup"}
-_BAD_CLASSIFICATIONS       = {"Erreur", "Grosse erreur"}
-_BRILLIANT_CLASSIFICATIONS  = {"Super coup"}
+_GOOD_CLASSIFICATIONS      = {C.BEST, C.EXCELLENT, C.GOOD, C.SUPER}
+_BAD_CLASSIFICATIONS       = {C.MISTAKE, C.BLUNDER}
+_BRILLIANT_CLASSIFICATIONS  = {C.SUPER}
 
 
 def _median(values: list) -> float:

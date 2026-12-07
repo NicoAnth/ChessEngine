@@ -4,6 +4,7 @@ Handles evaluation and categorization of chess moves based on various criteria.
 """
 
 import math
+from src.analysis.classifications import Classification
 from src.utils import config
 
 class MoveClassifier:
@@ -81,26 +82,26 @@ class MoveClassifier:
 
         # 1. Cas spécial : Coup Théorique ("Théorie" prime sur les autres classifications)
         if is_opening_move:
-            return "Théorie", quality
+            return Classification.THEORY, quality
 
         # 2. Cas spécial : Super coup (seul bon coup dans une position complexe)
         if prev_score is not None and score_after is not None and player_move_rank <= 1:
             if self.is_only_good_move(player_move_rank, top_moves_eval_drop) and position_complexity > 0.7:
-                return "Super coup", quality
+                return Classification.SUPER, quality
 
         # 3. Classification Générale, sur la perte de points attendue NON ajustée
         loss_thresholds = config.MOVE_CLASSIFICATION
         if player_move_rank == 0: # Meilleur coup (non théorique)
-            classification = "Meilleur coup"
+            classification = Classification.BEST
         elif expected_points_loss <= loss_thresholds["excellent_threshold"]:
-            classification = "Excellent"
+            classification = Classification.EXCELLENT
         elif expected_points_loss <= loss_thresholds["bon_coup_threshold"]:
-            classification = "Bon coup"
+            classification = Classification.GOOD
         elif expected_points_loss <= loss_thresholds["imprecision_threshold"]:
-            classification = "Imprécision"
+            classification = Classification.INACCURACY
         elif expected_points_loss <= loss_thresholds["erreur_threshold"]:
-            classification = "Erreur"
+            classification = Classification.MISTAKE
         else:
-            classification = "Grosse erreur"
+            classification = Classification.BLUNDER
 
         return classification, quality

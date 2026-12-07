@@ -52,3 +52,20 @@ def test_mixed_known_values():
     # Aucune position avec score_before strictement > 0.5 ou < -0.5.
     assert r["t1_accuracy"] == 0.0
     assert r["t2_accuracy"] == 0.0
+
+
+def test_unanalysed_moves_are_left_out():
+    # B-3 — without Stockfish every move is "Inconnu" (quality 0.5). They must not
+    # be counted as errors nor drag the accuracy down to ~1 %.
+    analysed = {"classification": "Meilleur coup", "move_quality": 1.0,
+                "player_move_rank": 0, "score_before": 0.0, "score_after": 0.0}
+    unknown = {"classification": "Inconnu", "move_quality": 0.5,
+               "score_before": 0.0, "score_after": 0.0}
+    r = ps.calculate_player_stats([analysed, unknown, unknown])
+    assert r["total_moves"] == 1
+    assert r["accuracy"] == 100.0
+    assert r["counts"]["Erreur"] == 0
+    assert "Inconnu" not in r["counts"]
+
+    only_unknown = ps.calculate_player_stats([unknown, unknown])
+    assert only_unknown["total_moves"] == 0
