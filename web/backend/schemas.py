@@ -109,6 +109,9 @@ class GameRecord(BaseModel):
     model_config = ConfigDict(extra="allow")  # keep any unknown keys on round-trip
 
     id: str
+    # Identity of the game across re-imports (see profile_manager.game_key): a URL
+    # (Chess.com Link / Lichess Site) or a hash of headers + moves.
+    source_key: Optional[str] = None
     imported_at: Optional[str] = None
     event: Optional[str] = None
     site: Optional[str] = None

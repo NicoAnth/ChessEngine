@@ -68,3 +68,44 @@ def test_concurrent_imports_do_not_lose_games(tmp_path):
         list(ex.map(add, range(20)))
     raw = json.loads((tmp_path / "bob.json").read_text(encoding="utf-8"))
     assert len(raw["games"]) == 20
+
+
+def _import(pm, headers, ucis, accuracy):
+    evals = [{"side": "White" if i % 2 == 0 else "Black", "uci": u} for i, u in enumerate(ucis)]
+    return pm.add_imported_game("bob", headers, evals, {"accuracy": accuracy}, {}, {})
+
+
+def test_reimporting_a_game_updates_it_instead_of_duplicating(tmp_path):
+    # B-4 — same game imported twice -> one record, refreshed, same id.
+    pm = ProfileManager(directory=tmp_path)
+    headers = {"White": "bob", "Black": "alice", "Date": "2026.12.01", "Result": "1-0"}
+    assert _import(pm, headers, ["e2e4", "e7e5"], 80.0) is True
+    first_id = json.loads((tmp_path / "bob.json").read_text(encoding="utf-8"))["games"][0]["id"]
+    assert _import(pm, headers, ["e2e4", "e7e5"], 90.0) is False
+    games = json.loads((tmp_path / "bob.json").read_text(encoding="utf-8"))["games"]
+    assert len(games) == 1
+    assert games[0]["id"] == first_id and games[0]["user_accuracy"] == 90.0
+
+    # Different moves -> a different game.
+    assert _import(pm, headers, ["d2d4", "d7d5"], 70.0) is True
+    assert len(json.loads((tmp_path / "bob.json").read_text(encoding="utf-8"))["games"]) == 2
+
+
+def test_game_key_prefers_the_game_url():
+    from web.backend.managers.profile_manager import game_key
+    assert game_key({"Link": "https://www.chess.com/game/live/1"}, []) == "https://www.chess.com/game/live/1"
+    assert game_key({"Site": "https://lichess.org/abcd1234"}, []) == "https://lichess.org/abcd1234"
+    # A generic site name is not an identity: fall back to the headers + moves hash.
+    assert game_key({"Site": "Chess.com"}, []).startswith("sha1:")
+
+
+def test_legacy_record_without_key_is_matched_and_upgraded(tmp_path):
+    pm = ProfileManager(directory=tmp_path)
+    headers = {"White": "bob", "Black": "alice", "Date": "2026.12.01", "Result": "1-0", "Site": "Local"}
+    _import(pm, headers, ["e2e4", "e7e5"], 80.0)
+    raw = json.loads((tmp_path / "bob.json").read_text(encoding="utf-8"))
+    raw["games"][0].pop("source_key")  # as saved before B-4
+    (tmp_path / "bob.json").write_text(json.dumps(raw), encoding="utf-8")
+    assert _import(pm, headers, ["e2e4", "e7e5"], 85.0) is False
+    games = json.loads((tmp_path / "bob.json").read_text(encoding="utf-8"))["games"]
+    assert len(games) == 1 and games[0]["source_key"].startswith("sha1:")

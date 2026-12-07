@@ -1,4 +1,5 @@
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -20,6 +21,33 @@ logger = logging.getLogger(__name__)
 def _now_iso() -> str:
     """Current UTC time as ISO-8601 (timezone-aware; utcnow() is deprecated)."""
     return datetime.now(timezone.utc).isoformat()
+
+
+def game_key(headers: Dict[str, str], move_evaluations: List[Dict[str, Any]]) -> str:
+    """Stable identity of a game, so re-importing it updates instead of duplicating.
+
+    A per-game URL when the PGN carries one (Chess.com [Link], Lichess [Site]),
+    else a hash of the identifying headers + the move sequence.
+    """
+    link = headers.get("Link") or ""
+    site = headers.get("Site") or ""
+    if link.startswith("http"):
+        return link
+    if site.startswith("https://lichess.org/") or (site.startswith("http") and "/game/" in site):
+        return site
+    ident = "|".join(headers.get(k, "") for k in ("White", "Black", "Date", "UTCDate", "UTCTime", "Round", "Result"))
+    moves = " ".join(ev.get("uci", "") for ev in move_evaluations)
+    return "sha1:" + hashlib.sha1(f"{ident}|{moves}".encode("utf-8")).hexdigest()
+
+
+def _same_legacy_game(stored: Dict[str, Any], record: Dict[str, Any]) -> bool:
+    """Games saved before source_key existed: match on the fields they do have."""
+    fields = ("white", "black", "date", "result", "moves", "site")
+    return (
+        not stored.get("source_key")
+        and stored.get("white") is not None
+        and all(stored.get(f) == record.get(f) for f in fields)
+    )
 
 
 def _locked(method):
@@ -148,7 +176,9 @@ class ProfileManager:
         white_stats: Dict[str, Any],
         black_stats: Dict[str, Any],
         difficulty: Dict[str, Any],
-    ) -> None:
+    ) -> bool:
+        """Store an analysed game in the profile. A game already stored (same
+        game_key) is replaced in place, keeping its id. Returns True if it was new."""
         profile = self._load_raw(username)
         if not profile:
             profile = {
@@ -180,6 +210,7 @@ class ProfileManager:
 
         game_record = GameRecord(
             id=str(uuid.uuid4()),
+            source_key=game_key(headers, move_evaluations),
             imported_at=_now_iso(),
             event=headers.get("Event"),
             site=headers.get("Site"),
@@ -202,9 +233,19 @@ class ProfileManager:
             difficulty=difficulty,
         ).model_dump(mode="json")
 
-        profile.setdefault("games", []).append(game_record)
+        games = profile.setdefault("games", [])
+        is_new = True
+        for i, stored in enumerate(games):
+            if stored.get("source_key") == game_record["source_key"] or _same_legacy_game(stored, game_record):
+                game_record["id"] = stored.get("id", game_record["id"])
+                games[i] = game_record
+                is_new = False
+                break
+        if is_new:
+            games.append(game_record)
         profile["updated_at"] = _now_iso()
         self._save_raw(username, profile)
+        return is_new
 
     def format_time_control(self, tc_raw: Optional[str]) -> str:
         if not tc_raw or tc_raw == "?" or tc_raw == "Unknown":
