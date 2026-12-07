@@ -1,5 +1,10 @@
+import functools
 import json
+import logging
+import os
 import re
+import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -9,14 +14,29 @@ from ..config import PROFILE_DIR
 from ..schemas import GameRecord, StoredProfile
 
 
+logger = logging.getLogger(__name__)
+
+
 def _now_iso() -> str:
     """Current UTC time as ISO-8601 (timezone-aware; utcnow() is deprecated)."""
     return datetime.now(timezone.utc).isoformat()
+
+
+def _locked(method):
+    """Serialise a read-modify-write on the profile files (FastAPI runs sync
+    endpoints and SSE generators on several threads at once)."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
 
 class ProfileManager:
     def __init__(self, directory: Path = PROFILE_DIR):
         self.directory = directory
         self.directory.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
 
     def _slugify(self, username: str) -> str:
         slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", username.strip().lower())
@@ -34,10 +54,22 @@ class ProfileManager:
             return json.load(f)
 
     def _save_raw(self, username: str, data: Dict[str, Any]) -> None:
+        """Atomic write: a temp file in the same folder, then os.replace, so a crash
+        mid-write never leaves a truncated (unreadable) profile behind."""
         path = self._path_for(username)
-        with path.open("w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
+    @_locked
     def delete_profile(self, username: str) -> bool:
         path = self._path_for(username)
         if path.exists():
@@ -45,6 +77,7 @@ class ProfileManager:
             return True
         return False
 
+    @_locked  # readers too: on Windows os.replace fails while a file is open for reading
     def list_profiles(self) -> List[Dict[str, Any]]:
         profiles: List[Dict[str, Any]] = []
         for file in sorted(self.directory.glob("*.json")):
@@ -59,10 +92,12 @@ class ProfileManager:
                     "updated_at": raw.get("updated_at"),
                     "total_games": len(raw.get("games", [])),
                 })
-            except Exception:
+            except Exception as e:
+                logger.warning("Skipping unreadable profile file %s: %s", file.name, e)
                 continue
         return profiles
 
+    @_locked
     def create_profile(self, username: str) -> Dict[str, Any]:
         username = (username or "").strip()
         if not username:
@@ -89,6 +124,7 @@ class ProfileManager:
             "total_games": 0,
         }
 
+    @_locked
     def update_profile(self, username: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         profile = self._load_raw(username)
         if not profile:
@@ -103,6 +139,7 @@ class ProfileManager:
         self._save_raw(username, profile)
         return profile
 
+    @_locked
     def add_imported_game(
         self,
         username: str,
@@ -194,6 +231,7 @@ class ProfileManager:
         except ValueError:
             return tc_raw
 
+    @_locked
     def get_profile_with_stats(self, username: str) -> Optional[Dict[str, Any]]:
         profile = self._load_raw(username)
         if not profile:
