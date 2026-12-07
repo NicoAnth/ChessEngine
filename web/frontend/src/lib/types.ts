@@ -94,22 +94,6 @@ export type BatchProgress = {
   moveTotal: number;
 };
 
-export type GameState = {
-  sessionId: string | null;
-  fen: string;
-  analysisScore: string;
-  analysisDepth: number;
-  analysisBestMove: string;
-  analysisError: string;
-  engineStatus: EngineStatus;
-  isBusy: boolean;
-  boardOrientation: 'white' | 'black';
-  currentOpening: OpeningInfo | null;
-  moveInsights: MoveInsight[];
-  whiteStats: SideStats;
-  blackStats: SideStats;
-};
-
 export type ProfileSummary = {
   username: string;
   chesscom_username?: string;

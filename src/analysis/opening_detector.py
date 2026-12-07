@@ -10,9 +10,12 @@ via a normalized-FEN index (P-03). Only the mutable detection state
 
 import os
 import json
+import logging
 import threading
 
 import chess
+
+logger = logging.getLogger(__name__)
 
 # --- Shared, read-only ECO caches (loaded once per process) ---
 _ECO_BY_MOVES = {}      # normalized SAN sequence -> {eco, name}
@@ -51,19 +54,19 @@ def _ensure_eco_loaded(eco_folder_path=None):
             return True
         folder = _resolve_eco_folder(eco_folder_path)
         if not os.path.exists(folder):
-            print(f"ECO database folder not found at {folder}")
+            logger.warning("ECO database folder not found at %s", folder)
             return False
         total = 0
         for section in ['A', 'B', 'C', 'D', 'E']:
             path = os.path.join(folder, f'eco{section}.json')
             if not os.path.exists(path):
-                print(f"ECO file not found: {path}")
+                logger.warning("ECO file not found: %s", path)
                 continue
             try:
                 with open(path, 'r', encoding='utf-8') as f:
                     eco_data = json.load(f)
             except (json.JSONDecodeError, OSError) as e:
-                print(f"Error parsing ECO JSON file {path}: {e}")
+                logger.warning("Error parsing ECO JSON file %s: %s", path, e)
                 continue
             for fen, data in eco_data.items():
                 if 'moves' in data and 'name' in data:
@@ -74,7 +77,7 @@ def _ensure_eco_loaded(eco_folder_path=None):
                     # reproducing the previous position_matches[0] behaviour.
                     _ECO_BY_POSITION.setdefault(' '.join(fen.split(' ')[:4]), info)
                     total += 1
-        print(f"ECO database loaded: {total} openings")
+        logger.info("ECO database loaded: %d openings", total)
         _ECO_LOADED = True
         return True
 
@@ -103,9 +106,6 @@ class OpeningDetector:
             return True
         return False
 
-    def _normalize_moves(self, moves_str):
-        return _normalize_moves_str(moves_str)
-
     def detect_opening(self, board, force_exact_match=False):
         """
         Detect the chess opening for the current board position.
@@ -116,7 +116,6 @@ class OpeningDetector:
             if not self.load_eco_database():
                 return None
 
-        previous_opening = self.current_opening
         found_opening = None
 
         # 1) Exact FEN match (most specific) — always, at any depth.
@@ -187,8 +186,6 @@ class OpeningDetector:
 
         # No opening found: reset current, keep last theoretical info.
         self.current_opening = None
-        if previous_opening and not found_opening:
-            pass
         return None
 
     def get_current_opening(self):

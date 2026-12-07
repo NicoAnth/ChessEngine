@@ -1,7 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-import sys
 import os
 import logging
 from contextlib import asynccontextmanager
@@ -11,17 +10,11 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
-# App and config
-# Use absolute imports relative to this file's location to support execution from backend dir
-try:
-    from .config import PROJECT_ROOT
-    from .managers.engine_manager import EngineManager
-    from .routers import game, profiles, engine
-except ImportError:
-    # If run directly as script not module
-    from config import PROJECT_ROOT
-    from managers.engine_manager import EngineManager
-    from routers import game, profiles, engine
+# Always run as a module from the repo root (python -m uvicorn web.backend.main:app):
+# the package uses relative imports, so running this file as a script cannot work.
+from .config import PROJECT_ROOT
+from .managers.engine_manager import EngineManager
+from .routers import game, profiles, engine
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

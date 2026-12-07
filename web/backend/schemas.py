@@ -100,8 +100,6 @@ class ExternalGame(BaseModel):
     opponent_username: str
     opponent_rating: Optional[int] = None
 
-# Deprecated alias for backward compatibility if frontend uses it (though we should update frontend too)
-ChessComGame = ExternalGame
 
 
 # ── Persisted profile schema — source of truth for user_profiles/web/<slug>.json ──

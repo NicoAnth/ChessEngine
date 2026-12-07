@@ -1,11 +1,9 @@
 import os
-import sys
 from pathlib import Path
 
 # --- Path Configuration ---
-# Ensure integration with source code (h:\Programmation\ChessEngine)
+# Repo root (web/backend/__init__.py already puts it on sys.path for `import src...`).
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-sys.path.append(str(PROJECT_ROOT))
 
 # --- Engine Configuration ---
 # Chemin du binaire Stockfish, surchargeable via la variable d'environnement
