@@ -46,3 +46,6 @@ user_profiles/
 .DS_Store
 Thumbs.db
 
+
+# Raccourcis Windows locaux (ex. start.bat - Raccourci.lnk)
+*.lnk
