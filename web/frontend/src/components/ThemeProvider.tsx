@@ -1,29 +1,5 @@
-import {
-  createContext,
-  useContext,
-  useState,
-  useEffect,
-  useCallback,
-  type ReactNode,
-} from 'react';
-
-type Theme = 'dark' | 'light';
-
-type ThemeContextValue = {
-  theme: Theme;
-  toggleTheme: () => void;
-  isDark: boolean;
-};
-
-const ThemeContext = createContext<ThemeContextValue>({
-  theme: 'dark',
-  toggleTheme: () => {},
-  isDark: true,
-});
-
-export function useTheme() {
-  return useContext(ThemeContext);
-}
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
+import { ThemeContext, type Theme } from '../hooks/useTheme';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {

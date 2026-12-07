@@ -24,40 +24,46 @@ function ClassIcon({ cls }: { cls: string }) {
 }
 
 /* ─── Animated particles ─── */
+// Randomised once at module load: render must stay pure (react-hooks/purity),
+// and stable values also keep the particles from jumping on every re-render.
+const PARTICLES = Array.from({ length: 18 }, (_, i) => ({
+  id: i,
+  size: 2 + Math.random() * 3,
+  left: Math.random() * 100,
+  delay: Math.random() * 6,
+  duration: 4 + Math.random() * 6,
+  alpha: 0.15 + Math.random() * 0.25,
+  rise: 400 + Math.random() * 300,
+  drift: (Math.random() - 0.5) * 60,
+}));
+
 function Particles() {
-  const particles = Array.from({ length: 18 }, (_, i) => i);
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none">
-      {particles.map((i) => {
-        const size = 2 + Math.random() * 3;
-        const left = Math.random() * 100;
-        const delay = Math.random() * 6;
-        const duration = 4 + Math.random() * 6;
-        return (
-          <motion.div
-            key={i}
-            className="absolute rounded-full"
-            style={{
-              width: size,
-              height: size,
-              left: `${left}%`,
-              bottom: '-5%',
-              background: `rgba(232, 168, 76, ${0.15 + Math.random() * 0.25})`,
-            }}
-            animate={{
-              y: [0, -(400 + Math.random() * 300)],
-              opacity: [0, 0.8, 0],
-              x: [0, (Math.random() - 0.5) * 60],
-            }}
-            transition={{
-              duration,
-              delay,
-              repeat: Infinity,
-              ease: 'easeOut',
-            }}
-          />
-        );
-      })}
+      {PARTICLES.map((p) => (
+        <motion.div
+          key={p.id}
+          className="absolute rounded-full"
+          style={{
+            width: p.size,
+            height: p.size,
+            left: `${p.left}%`,
+            bottom: '-5%',
+            background: `rgba(232, 168, 76, ${p.alpha})`,
+          }}
+          animate={{
+            y: [0, -p.rise],
+            opacity: [0, 0.8, 0],
+            x: [0, p.drift],
+          }}
+          transition={{
+            duration: p.duration,
+            delay: p.delay,
+            repeat: Infinity,
+            ease: 'easeOut',
+          }}
+        />
+      ))}
     </div>
   );
 }
