@@ -62,6 +62,14 @@ def _play_and_analyse(session_id: str, game, move: chess.Move) -> None:
         logger.warning("Insight computation failed: %s", insight_error)
 
 
+def _require_pool():
+    """The engine pool every import runs on, or a 503 (no analysis without Stockfish)."""
+    pool = EngineManager.get_pool()
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Moteur Stockfish indisponible : import impossible")
+    return pool
+
+
 def _parse_single_pgn(pgn: str):
     """Parse the first game of a PGN or raise a 400."""
     pgn_text = (pgn or "").strip()
@@ -168,6 +176,7 @@ def import_pgn_game(request: ImportPgnRequest):
     if not session:
         raise HTTPException(status_code=404, detail="Game session not found")
     parsed = _parse_single_pgn(request.pgn)
+    _require_pool()
 
     # Parallel analysis: phase 1 sequential replay (freezes opening context) →
     # phase 2 concurrent analysis on the engine pool → phase 3 in-order rebuild.
@@ -200,6 +209,7 @@ def import_pgn_stream(request: ImportPgnRequest):
         raise HTTPException(status_code=404, detail="Game session not found")
     parsed = _parse_single_pgn(request.pgn)
     headers = clean_headers(parsed)
+    pool = _require_pool()
 
     def event_stream():
         # Phase 1 (sequential): replay + freeze each ply's opening context.
@@ -214,20 +224,12 @@ def import_pgn_stream(request: ImportPgnRequest):
         # before/after positions analysed) — in move order, with classification, so
         # the progress bar stays smooth AND informative. We never yield from a worker
         # thread: the as_completed loop runs in this (the generator's) thread.
-        pool = EngineManager.get_pool()
         total_moves = len(snapshots)
         analyses: Dict[str, Any] = {}
         evaluations: List[Any] = [None] * total_moves
         next_move = 0
 
-        if pool is not None:
-            completed = iter_analyze_fens(pool, snapshot_fens(snapshots))
-        else:
-            # No engine: every unique position "resolves" instantly to None (degraded).
-            uniq = list(dict.fromkeys(snapshot_fens(snapshots)))
-            completed = ((fen, None, i + 1, len(uniq)) for i, fen in enumerate(uniq))
-
-        for fen, info, _done, _total in completed:
+        for fen, info, _done, _total in iter_analyze_fens(pool, snapshot_fens(snapshots)):
             analyses[fen] = info
             while next_move < total_moves:
                 s = snapshots[next_move]
@@ -286,6 +288,7 @@ def import_batch_stream(request: BatchImportRequest):
         raise HTTPException(status_code=400, detail="No game found in the provided PGN")
 
     profile_username = request.profile_username
+    pool = _require_pool()
 
     def event_stream():
         total = len(parsed_games)
@@ -310,13 +313,11 @@ def import_batch_stream(request: BatchImportRequest):
                        "game_label": label, "move_current": 0, "move_total": pos_total})
 
             # Phase 2: analyse this game's positions on the pool, streaming progress.
-            pool = EngineManager.get_pool()
             analyses: Dict[str, Any] = {}
-            if pool is not None:
-                for fen, info, done, _t in iter_analyze_fens(pool, fens):
-                    analyses[fen] = info
-                    yield sse({"type": "batch_progress", "game_current": i + 1, "game_total": total,
-                               "game_label": label, "move_current": done, "move_total": pos_total})
+            for fen, info, done, _t in iter_analyze_fens(pool, fens):
+                analyses[fen] = info
+                yield sse({"type": "batch_progress", "game_current": i + 1, "game_total": total,
+                           "game_label": label, "move_current": done, "move_total": pos_total})
 
             evaluations = build_evaluations(snapshots, analyses)
 

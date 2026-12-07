@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import chess
 
+from src.analysis.classifications import Classification
 from src.analysis.player_stats import PlayerStats
 from src.core.chess_game import ChessGame
 from ..managers.profile_manager import profile_manager
@@ -60,6 +61,11 @@ def turn_name(board: chess.Board) -> str:
     return "white" if board.turn == chess.WHITE else "black"
 
 
+def is_degraded(evaluations: List[Dict[str, Any]]) -> bool:
+    """True when at least one move has no engine analysis (Classification.UNKNOWN)."""
+    return any(ev.get("classification") == Classification.UNKNOWN for ev in evaluations)
+
+
 def finalize_import(
     session: Dict[str, Any],
     game: ChessGame,
@@ -68,13 +74,16 @@ def finalize_import(
     profile_username: Optional[str],
 ) -> Dict[str, Any]:
     """Store an analysed game in its session, compute its stats and attach it to
-    the profile (if any). Returns the stats dict (see game_stats)."""
+    the profile (if any). A degraded game (some moves without engine analysis) is
+    never attached: its stats would be wrong. Returns the stats dict (see game_stats)."""
     session["game"] = game
     session["move_evaluations"] = evaluations
     session["headers"] = headers
 
     stats = game_stats(evaluations)
-    if profile_username:
+    if profile_username and is_degraded(evaluations):
+        logger.warning("Not attaching a partially analysed game to profile '%s'", profile_username)
+    elif profile_username:
         try:
             profile_manager.add_imported_game(
                 username=profile_username,
