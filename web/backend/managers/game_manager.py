@@ -24,23 +24,11 @@ class GameManager:
             return None
         return session["game"]
 
-    def get_move_evaluations(self, session_id: str) -> List[Dict[str, Any]]:
-        session = self.get_session(session_id)
-        if not session:
-            return []
-        return session["move_evaluations"]
-
     def append_move_evaluation(self, session_id: str, evaluation: Dict[str, Any]) -> None:
         session = self.get_session(session_id)
         if not session:
             return
         session["move_evaluations"].append(evaluation)
-
-    def reset_move_evaluations(self, session_id: str) -> None:
-        session = self.get_session(session_id)
-        if not session:
-            return
-        session["move_evaluations"] = []
 
 # Global instance
 game_manager = GameManager()

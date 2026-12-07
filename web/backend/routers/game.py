@@ -1,11 +1,9 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 import io
-import json
 import logging
 import chess
 import chess.pgn
-from datetime import datetime
 from typing import Dict, Any, List
 
 from ..schemas import (
@@ -13,7 +11,6 @@ from ..schemas import (
     ImportPgnResponse, AnalysisResponse, BatchImportRequest
 )
 from ..managers.game_manager import game_manager
-from ..managers.profile_manager import profile_manager
 from ..managers.engine_manager import EngineManager
 from ..managers.batch_manager import batch_manager
 from ..services.analysis import (
@@ -28,27 +25,68 @@ from ..services.analysis import (
     build_evaluations,
     iter_analyze_fens,
 )
-from ..services.difficulty import calculate_difficulty
-
-from src.core.chess_game import ChessGame
-from src.analysis.player_stats import PlayerStats
+from ..services.importer import (
+    sse,
+    clean_headers,
+    display_headers,
+    game_stats,
+    turn_name,
+    finalize_import,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-player_stats = PlayerStats()
+
+
+def _move_result(game, success: bool, message=None, played_uci=None) -> Dict[str, Any]:
+    return {
+        "success": success,
+        "fen": game.board.fen(),
+        "is_check": game.is_check(),
+        "is_checkmate": game.is_checkmate(),
+        "message": message,
+        "played_uci": played_uci,
+    }
+
+
+def _play_and_analyse(session_id: str, game, move: chess.Move) -> None:
+    """Push a legal move and record its insight (a failed insight is logged, not fatal)."""
+    board_before = game.board.copy()
+    side = "White" if game.board.turn == chess.WHITE else "Black"
+    game.make_move(move)
+    try:
+        insight = compute_move_insight(game, move, board_before, side)
+        game_manager.append_move_evaluation(session_id, insight)
+    except Exception as insight_error:
+        logger.warning("Insight computation failed: %s", insight_error)
+
+
+def _parse_single_pgn(pgn: str):
+    """Parse the first game of a PGN or raise a 400."""
+    pgn_text = (pgn or "").strip()
+    if not pgn_text:
+        raise HTTPException(status_code=400, detail="PGN content is empty")
+    try:
+        parsed = chess.pgn.read_game(io.StringIO(pgn_text))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid PGN: {e}")
+    if parsed is None:
+        raise HTTPException(status_code=400, detail="Unable to parse PGN")
+    return parsed
+
 
 @router.post("/game/new", response_model=GameResponse)
 def create_new_game():
     session_id = game_manager.create_game()
     game = game_manager.get_game(session_id)
-    game_manager.reset_move_evaluations(session_id)
     return {
         "session_id": session_id,
         "fen": game.board.fen(),
-        "turn": "white" if game.board.turn == chess.WHITE else "black",
+        "turn": turn_name(game.board),
         "is_game_over": game.board.is_game_over(),
     }
+
 
 @router.post("/game/move", response_model=MoveResponse)
 def make_move(request: MoveRequest):
@@ -58,47 +96,18 @@ def make_move(request: MoveRequest):
 
     try:
         move = chess.Move.from_uci(request.uci)
-        if move in game.board.legal_moves:
-            board_before = game.board.copy()
-            side = "White" if game.board.turn == chess.WHITE else "Black"
-            game.make_move(move)
-
-            try:
-                insight = compute_move_insight(game, move, board_before, side)
-                game_manager.append_move_evaluation(request.session_id, insight)
-            except Exception as insight_error:
-                logger.warning("Insight computation failed: %s", insight_error)
-
-            return {
-                "success": True,
-                "fen": game.board.fen(),
-                "is_check": game.is_check(),
-                "is_checkmate": game.is_checkmate(),
-                "played_uci": request.uci,
-            }
-
-        return {
-            "success": False,
-            "fen": game.board.fen(),
-            "is_check": game.is_check(),
-            "is_checkmate": game.is_checkmate(),
-            "message": "Illegal move",
-            "played_uci": None,
-        }
     except ValueError:
-        return {
-            "success": False,
-            "fen": game.board.fen(),
-            "is_check": game.is_check(),
-            "is_checkmate": game.is_checkmate(),
-            "message": "Invalid UCI format",
-            "played_uci": None,
-        }
+        return _move_result(game, False, "Invalid UCI format")
+    if move not in game.board.legal_moves:
+        return _move_result(game, False, "Illegal move")
+
+    _play_and_analyse(request.session_id, game, move)
+    return _move_result(game, True, played_uci=request.uci)
+
 
 @router.post("/game/bestmove", response_model=MoveResponse)
 def play_best_move(request: MoveRequest):
-    session_id = request.session_id
-    game = game_manager.get_game(session_id)
+    game = game_manager.get_game(request.session_id)
     if not game:
         raise HTTPException(status_code=404, detail="Game session not found")
 
@@ -108,37 +117,13 @@ def play_best_move(request: MoveRequest):
 
     try:
         best_move = engine_instance.get_best_move(game.board, depth=LIVE_DEPTH)
-
-        if best_move and best_move in game.board.legal_moves:
-            board_before = game.board.copy()
-            side = "White" if game.board.turn == chess.WHITE else "Black"
-            game.make_move(best_move)
-
-            try:
-                insight = compute_move_insight(game, best_move, board_before, side)
-                game_manager.append_move_evaluation(request.session_id, insight)
-            except Exception as insight_error:
-                logger.warning("Insight computation failed: %s", insight_error)
-
-            return {
-                "success": True,
-                "fen": game.board.fen(),
-                "is_check": game.is_check(),
-                "is_checkmate": game.is_checkmate(),
-                "message": f"Engine played {best_move.uci()}",
-                "played_uci": best_move.uci(),
-            }
-
-        return {
-            "success": False,
-            "fen": game.board.fen(),
-            "is_check": game.is_check(),
-            "is_checkmate": game.is_checkmate(),
-            "message": "Engine could not find a legal move",
-            "played_uci": None,
-        }
+        if not best_move or best_move not in game.board.legal_moves:
+            return _move_result(game, False, "Engine could not find a legal move")
+        _play_and_analyse(request.session_id, game, best_move)
+        return _move_result(game, True, f"Engine played {best_move.uci()}", best_move.uci())
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.post("/game/analyze", response_model=AnalysisResponse)
 def analyze_game(request: MoveRequest):
@@ -176,69 +161,31 @@ def analyze_game(request: MoveRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @router.post("/game/import", response_model=ImportPgnResponse)
 def import_pgn_game(request: ImportPgnRequest):
     session = game_manager.get_session(request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Game session not found")
-
-    pgn_text = (request.pgn or "").strip()
-    if not pgn_text:
-        raise HTTPException(status_code=400, detail="PGN content is empty")
-
-    try:
-        parsed = chess.pgn.read_game(io.StringIO(pgn_text))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid PGN: {e}")
-
-    if parsed is None:
-        raise HTTPException(status_code=400, detail="Unable to parse PGN")
+    parsed = _parse_single_pgn(request.pgn)
 
     # Parallel analysis: phase 1 sequential replay (freezes opening context) →
     # phase 2 concurrent analysis on the engine pool → phase 3 in-order rebuild.
     try:
-        imported_game, imported_evaluations = analyze_pgn(parsed)
+        imported_game, evaluations = analyze_pgn(parsed)
     except ValueError as illegal:
         raise HTTPException(status_code=400, detail=f"Illegal move in PGN: {illegal}")
 
-    session["game"] = imported_game
-    session["move_evaluations"] = imported_evaluations
-
-    # Extract PGN headers
-    pgn_headers = {k: v for k, v in parsed.headers.items() if v and v != "?"}
-    session["headers"] = pgn_headers
-
-    white_evals = [ev for ev in imported_evaluations if ev.get("side") == "White"]
-    black_evals = [ev for ev in imported_evaluations if ev.get("side") == "Black"]
-    white_stats = player_stats.calculate_player_stats(white_evals)
-    black_stats = player_stats.calculate_player_stats(black_evals)
-    difficulty = calculate_difficulty(white_evals, black_evals)
-
-    if request.profile_username:
-        try:
-            profile_manager.add_imported_game(
-                username=request.profile_username,
-                headers=pgn_headers,
-                move_evaluations=imported_evaluations,
-                white_stats=white_stats,
-                black_stats=black_stats,
-                difficulty=difficulty,
-            )
-        except Exception as e:
-            logger.warning("Failed to attach imported game to profile '%s': %s", request.profile_username, e)
-            
-    # Format headers for response
-    response_headers = pgn_headers.copy()
-    if "TimeControl" in response_headers:
-        response_headers["TimeControl"] = profile_manager.format_time_control(response_headers["TimeControl"])
+    headers = clean_headers(parsed)
+    finalize_import(session, imported_game, evaluations, headers, request.profile_username)
 
     return {
         "success": True,
         "fen": imported_game.board.fen(),
-        "turn": "white" if imported_game.board.turn == chess.WHITE else "black",
+        "turn": turn_name(imported_game.board),
         "is_game_over": imported_game.board.is_game_over(),
-        "imported_moves": len(imported_evaluations),
-        "headers": response_headers,
+        "imported_moves": len(evaluations),
+        "headers": display_headers(headers),
         "message": "PGN imported successfully",
     }
 
@@ -248,31 +195,18 @@ def import_pgn_game(request: ImportPgnRequest):
 @router.post("/game/import/stream")
 def import_pgn_stream(request: ImportPgnRequest):
     """Stream analysis progress via Server-Sent Events while importing a PGN."""
-
     session = game_manager.get_session(request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Game session not found")
-
-    pgn_text = (request.pgn or "").strip()
-    if not pgn_text:
-        raise HTTPException(status_code=400, detail="PGN content is empty")
-
-    try:
-        parsed = chess.pgn.read_game(io.StringIO(pgn_text))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid PGN: {e}")
-
-    if parsed is None:
-        raise HTTPException(status_code=400, detail="Unable to parse PGN")
-
-    pgn_headers = {k: v for k, v in parsed.headers.items() if v and v != "?"}
+    parsed = _parse_single_pgn(request.pgn)
+    headers = clean_headers(parsed)
 
     def event_stream():
         # Phase 1 (sequential): replay + freeze each ply's opening context.
         try:
             imported_game, snapshots = replay_and_snapshot(parsed)
         except ValueError as illegal:
-            yield f"data: {json.dumps({'type': 'error', 'message': f'Illegal move: {illegal}'})}\n\n"
+            yield sse({"type": "error", "message": f"Illegal move: {illegal}"})
             return
 
         # Phase 2 (parallel): analyse the unique positions on the engine pool and,
@@ -297,67 +231,36 @@ def import_pgn_stream(request: ImportPgnRequest):
             analyses[fen] = info
             while next_move < total_moves:
                 s = snapshots[next_move]
-                if s["before_fen"] in analyses and s["after_fen"] in analyses:
-                    insight = build_one_insight(s, analyses)
-                    evaluations[next_move] = insight
-                    yield f"data: {json.dumps({'type': 'progress', 'current': next_move + 1, 'total': total_moves, 'side': s['side'], 'san': insight.get('san', ''), 'classification': insight.get('classification', '')})}\n\n"
-                    next_move += 1
-                else:
+                if s["before_fen"] not in analyses or s["after_fen"] not in analyses:
                     break
+                insight = build_one_insight(s, analyses)
+                evaluations[next_move] = insight
+                yield sse({"type": "progress", "current": next_move + 1, "total": total_moves,
+                           "side": s["side"], "san": insight.get("san", ""),
+                           "classification": insight.get("classification", "")})
+                next_move += 1
 
         # Safety net: build any move not yet flushed (shouldn't happen once every FEN
         # has been processed, since all positions are then available).
         while next_move < total_moves:
             evaluations[next_move] = build_one_insight(snapshots[next_move], analyses)
             next_move += 1
-        imported_evaluations = evaluations
 
-        # Finalize session
-        session["game"] = imported_game
-        session["move_evaluations"] = imported_evaluations
-        session["headers"] = pgn_headers
-
-        white_evals = [ev for ev in imported_evaluations if ev.get("side") == "White"]
-        black_evals = [ev for ev in imported_evaluations if ev.get("side") == "Black"]
-        white_stats = player_stats.calculate_player_stats(white_evals)
-        black_stats = player_stats.calculate_player_stats(black_evals)
-        difficulty = calculate_difficulty(white_evals, black_evals)
-
-        if request.profile_username:
-            try:
-                profile_manager.add_imported_game(
-                    username=request.profile_username,
-                    headers=pgn_headers,
-                    move_evaluations=imported_evaluations,
-                    white_stats=white_stats,
-                    black_stats=black_stats,
-                    difficulty=difficulty,
-                )
-            except Exception as e:
-                logger.warning("Failed to attach imported game to profile: %s", e)
-
-        response_headers = pgn_headers.copy()
-        if "TimeControl" in response_headers:
-            response_headers["TimeControl"] = profile_manager.format_time_control(response_headers["TimeControl"])
-
-        done_data = {
+        finalize_import(session, imported_game, evaluations, headers, request.profile_username)
+        yield sse({
             "type": "done",
             "success": True,
             "fen": imported_game.board.fen(),
-            "turn": "white" if imported_game.board.turn == chess.WHITE else "black",
+            "turn": turn_name(imported_game.board),
             "is_game_over": imported_game.board.is_game_over(),
-            "imported_moves": len(imported_evaluations),
-            "headers": response_headers,
-        }
-        yield f"data: {json.dumps(done_data)}\n\n"
+            "imported_moves": len(evaluations),
+            "headers": display_headers(headers),
+        })
 
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
@@ -384,16 +287,13 @@ def import_batch_stream(request: BatchImportRequest):
 
     profile_username = request.profile_username
 
-    def sse(obj: Dict[str, Any]) -> str:
-        return f"data: {json.dumps(obj)}\n\n"
-
     def event_stream():
         total = len(parsed_games)
         batch_id = batch_manager.create()
         yield sse({"type": "batch_start", "batch_id": batch_id, "total_games": total})
 
         for i, parsed in enumerate(parsed_games):
-            headers = {k: v for k, v in parsed.headers.items() if v and v != "?"}
+            headers = clean_headers(parsed)
             label = f"{headers.get('White', '?')} – {headers.get('Black', '?')}"
 
             # Phase 1: replay (skip-and-continue on an illegal game).
@@ -422,26 +322,8 @@ def import_batch_stream(request: BatchImportRequest):
 
             # Each analysed game becomes its own session -> reuses the review UI as-is.
             sid = game_manager.create_game()
-            session = game_manager.get_session(sid)
-            session["game"] = imported_game
-            session["move_evaluations"] = evaluations
-            session["headers"] = headers
-
-            white_evals = [ev for ev in evaluations if ev.get("side") == "White"]
-            black_evals = [ev for ev in evaluations if ev.get("side") == "Black"]
-            white_stats = player_stats.calculate_player_stats(white_evals)
-            black_stats = player_stats.calculate_player_stats(black_evals)
-            difficulty = calculate_difficulty(white_evals, black_evals)
-
-            if profile_username:
-                try:
-                    profile_manager.add_imported_game(
-                        username=profile_username, headers=headers,
-                        move_evaluations=evaluations, white_stats=white_stats,
-                        black_stats=black_stats, difficulty=difficulty,
-                    )
-                except Exception as e:
-                    logger.warning("Batch: failed to attach game to profile: %s", e)
+            stats = finalize_import(game_manager.get_session(sid), imported_game,
+                                    evaluations, headers, profile_username)
 
             # Use the last *theoretical* opening (the current one is None once the
             # game leaves book), matching the /insights endpoint.
@@ -460,8 +342,8 @@ def import_batch_stream(request: BatchImportRequest):
                 "eco": opening.get("eco", ""),
                 "opening": opening.get("name", ""),
                 "moves": len(evaluations),
-                "white_accuracy": white_stats.get("accuracy"),
-                "black_accuracy": black_stats.get("accuracy"),
+                "white_accuracy": stats["white_stats"].get("accuracy"),
+                "black_accuracy": stats["black_stats"].get("accuracy"),
                 "fen": imported_game.board.fen(),
             }
             batch_manager.add_game(batch_id, summary)
@@ -488,25 +370,11 @@ def get_batch(batch_id: str):
 
 @router.get("/game/{session_id}/insights")
 def get_game_insights(session_id: str):
-    game = game_manager.get_game(session_id)
-    if not game:
-        raise HTTPException(status_code=404, detail="Game session not found")
-
-    move_evaluations = game_manager.get_move_evaluations(session_id)
-    white_evals = [ev for ev in move_evaluations if ev.get("side") == "White"]
-    black_evals = [ev for ev in move_evaluations if ev.get("side") == "Black"]
-
     session = game_manager.get_session(session_id)
-    headers = session.get("headers", {}) if session else {}
-    
-    # Format TimeControl for display
-    if "TimeControl" in headers:
-        # Create a copy to avoid modifying the session storage if we want to keep it raw there
-        headers = headers.copy()
-        headers["TimeControl"] = profile_manager.format_time_control(headers["TimeControl"])
-
-    white_stats = player_stats.calculate_player_stats(white_evals)
-    black_stats = player_stats.calculate_player_stats(black_evals)
+    if not session:
+        raise HTTPException(status_code=404, detail="Game session not found")
+    game = session["game"]
+    move_evaluations = session["move_evaluations"]
 
     eval_chart = []
     for i, ev in enumerate(move_evaluations):
@@ -515,16 +383,15 @@ def get_game_insights(session_id: str):
             score = -score
         eval_chart.append({"ply": i + 1, "score": round(float(score), 2)})
 
-    difficulty = calculate_difficulty(white_evals, black_evals)
-
+    stats = game_stats(move_evaluations)
     return {
         "initial_fen": game.board.root().fen(),
         "opening": game.get_current_opening(),
         "last_opening": game.opening_detector.get_last_theoretical_move_opening(),
         "moves": move_evaluations,
-        "white_stats": white_stats,
-        "black_stats": black_stats,
-        "headers": headers,
+        "white_stats": stats["white_stats"],
+        "black_stats": stats["black_stats"],
+        "headers": display_headers(session.get("headers", {})),
         "eval_chart": eval_chart,
-        "difficulty": difficulty,
+        "difficulty": stats["difficulty"],
     }
