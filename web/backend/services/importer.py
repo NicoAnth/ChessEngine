@@ -72,6 +72,7 @@ def finalize_import(
     evaluations: List[Dict[str, Any]],
     headers: Dict[str, str],
     profile_username: Optional[str],
+    analyses: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Store an analysed game in its session, compute its stats and attach it to
     the profile (if any). A degraded game (some moves without engine analysis) is
@@ -79,6 +80,9 @@ def finalize_import(
     session["game"] = game
     session["move_evaluations"] = evaluations
     session["headers"] = headers
+    # Positions analysed during the import seed the session cache: /game/analyze on
+    # the final position and the next live moves reuse them instead of re-searching.
+    session["score_cache"] = {fen: a for fen, a in (analyses or {}).items() if a is not None}
 
     stats = game_stats(evaluations)
     if profile_username and is_degraded(evaluations):

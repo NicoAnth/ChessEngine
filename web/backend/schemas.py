@@ -8,9 +8,20 @@ class GameResponse(BaseModel):
     is_game_over: bool
 
 
-class MoveRequest(BaseModel):
+class SessionRequest(BaseModel):
     session_id: str
+
+
+class MoveRequest(SessionRequest):
     uci: str
+
+
+class AnalysisResponse(BaseModel):
+    """Eval of the current position. `score` = White-POV pawns as a string; a mate is
+    +/-(100 - n/100) (e.g. "-99.97" = Black mates in 3, "100.00" = Black is mated)."""
+    score: str
+    best_move: str
+    depth: int
 
 
 class MoveResponse(BaseModel):
@@ -20,6 +31,15 @@ class MoveResponse(BaseModel):
     is_checkmate: bool
     message: Optional[str] = None
     played_uci: Optional[str] = None
+    # Eval of the position after the move (saves the client a /game/analyze call).
+    analysis: Optional[AnalysisResponse] = None
+
+
+class UndoResponse(BaseModel):
+    fen: str
+    turn: str
+    is_game_over: bool
+    undone_uci: Optional[str] = None
 
 
 class ImportPgnRequest(BaseModel):
@@ -45,12 +65,6 @@ class BatchImportRequest(BaseModel):
     pgn: Optional[str] = None
     pgns: Optional[List[str]] = None
     profile_username: Optional[str] = None
-
-
-class AnalysisResponse(BaseModel):
-    score: str
-    best_move: str
-    depth: int
 
 
 class EngineStatusResponse(BaseModel):

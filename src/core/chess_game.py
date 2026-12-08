@@ -41,6 +41,25 @@ class ChessGame:
             return True
         return False
 
+    def undo_move(self):
+        """Take back the last move. The opening state is rebuilt by replaying the
+        remaining moves, so 'last theoretical move' stays exact.
+
+        Returns:
+            The undone chess.Move, or None if there was nothing to undo
+        """
+        if not self.board.move_stack:
+            return None
+        remaining = self.board.move_stack[:-1]
+        undone = self.board.move_stack[-1]
+        self.board = self.board.root()  # copy of the starting position, no history
+        self.last_move = None
+        self.opening_detector.reset()
+        self.current_opening = None
+        for move in remaining:
+            self.make_move(move)
+        return undone
+
     def is_check(self):
         """Check if the current side is in check."""
         return self.board.is_check()

@@ -4,18 +4,19 @@ import io
 import logging
 import chess
 import chess.pgn
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from ..schemas import (
-    GameResponse, MoveRequest, MoveResponse, ImportPgnRequest,
-    ImportPgnResponse, AnalysisResponse, BatchImportRequest
+    GameResponse, SessionRequest, MoveRequest, MoveResponse, UndoResponse,
+    ImportPgnRequest, ImportPgnResponse, AnalysisResponse, BatchImportRequest
 )
 from ..managers.game_manager import game_manager
 from ..managers.engine_manager import EngineManager
 from ..managers.batch_manager import batch_manager
 from ..services.analysis import (
     LIVE_DEPTH,
-    MATE_SCORE,
+    analyse_position_cached,
+    position_eval,
     compute_move_insight,
     analyze_pgn,
     parse_games,
@@ -39,7 +40,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _move_result(game, success: bool, message=None, played_uci=None) -> Dict[str, Any]:
+def _session_or_404(session_id: str) -> Dict[str, Any]:
+    session = game_manager.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Game session not found")
+    return session
+
+
+def _move_result(game, success: bool, message=None, played_uci=None, analysis=None) -> Dict[str, Any]:
     return {
         "success": success,
         "fen": game.board.fen(),
@@ -47,19 +55,24 @@ def _move_result(game, success: bool, message=None, played_uci=None) -> Dict[str
         "is_checkmate": game.is_checkmate(),
         "message": message,
         "played_uci": played_uci,
+        "analysis": analysis,
     }
 
 
-def _play_and_analyse(session_id: str, game, move: chess.Move) -> None:
-    """Push a legal move and record its insight (a failed insight is logged, not fatal)."""
+def _play_and_analyse(session: Dict[str, Any], move: chess.Move) -> Optional[Dict[str, Any]]:
+    """Push a legal move, record its insight (a failed insight is logged, not fatal)
+    and return the eval of the new position (None if unavailable)."""
+    game = session["game"]
     board_before = game.board.copy()
     side = "White" if game.board.turn == chess.WHITE else "Black"
     game.make_move(move)
     try:
-        insight = compute_move_insight(game, move, board_before, side)
-        game_manager.append_move_evaluation(session_id, insight)
+        insight = compute_move_insight(game, move, board_before, side, session["score_cache"])
+        session["move_evaluations"].append(insight)
     except Exception as insight_error:
         logger.warning("Insight computation failed: %s", insight_error)
+    after = session["score_cache"].get(game.board.fen())
+    return position_eval(after) if after else None
 
 
 def _require_pool():
@@ -98,9 +111,8 @@ def create_new_game():
 
 @router.post("/game/move", response_model=MoveResponse)
 def make_move(request: MoveRequest):
-    game = game_manager.get_game(request.session_id)
-    if not game:
-        raise HTTPException(status_code=404, detail="Game session not found")
+    session = _session_or_404(request.session_id)
+    game = session["game"]
 
     try:
         move = chess.Move.from_uci(request.uci)
@@ -109,15 +121,29 @@ def make_move(request: MoveRequest):
     if move not in game.board.legal_moves:
         return _move_result(game, False, "Illegal move")
 
-    _play_and_analyse(request.session_id, game, move)
-    return _move_result(game, True, played_uci=request.uci)
+    analysis = _play_and_analyse(session, move)
+    return _move_result(game, True, played_uci=request.uci, analysis=analysis)
+
+
+@router.post("/game/undo", response_model=UndoResponse)
+def undo_move(request: SessionRequest):
+    """Take back the last move server-side too (board, opening state, its insight)."""
+    session = _session_or_404(request.session_id)
+    game = session["game"]
+    undone = game.undo_move()
+    del session["move_evaluations"][len(game.board.move_stack):]
+    return {
+        "fen": game.board.fen(),
+        "turn": turn_name(game.board),
+        "is_game_over": game.board.is_game_over(),
+        "undone_uci": undone.uci() if undone else None,
+    }
 
 
 @router.post("/game/bestmove", response_model=MoveResponse)
-def play_best_move(request: MoveRequest):
-    game = game_manager.get_game(request.session_id)
-    if not game:
-        raise HTTPException(status_code=404, detail="Game session not found")
+def play_best_move(request: SessionRequest):
+    session = _session_or_404(request.session_id)
+    game = session["game"]
 
     engine_instance = EngineManager.get_instance()
     if not engine_instance:
@@ -127,47 +153,24 @@ def play_best_move(request: MoveRequest):
         best_move = engine_instance.get_best_move(game.board, depth=LIVE_DEPTH)
         if not best_move or best_move not in game.board.legal_moves:
             return _move_result(game, False, "Engine could not find a legal move")
-        _play_and_analyse(request.session_id, game, best_move)
-        return _move_result(game, True, f"Engine played {best_move.uci()}", best_move.uci())
+        analysis = _play_and_analyse(session, best_move)
+        return _move_result(game, True, f"Engine played {best_move.uci()}", best_move.uci(), analysis)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/game/analyze", response_model=AnalysisResponse)
-def analyze_game(request: MoveRequest):
-    game = game_manager.get_game(request.session_id)
-    if not game:
-        raise HTTPException(status_code=404, detail="Game session not found")
-
-    engine_instance = EngineManager.get_instance()
-    if not engine_instance:
-        raise HTTPException(status_code=503, detail="Chess engine not available")
-
+def analyze_game(request: SessionRequest):
+    """Eval of the session's current position (served from the session cache when
+    a move or an import already analysed it)."""
+    session = _session_or_404(request.session_id)
     try:
-        info = engine_instance.analyze_position(game.board, depth=LIVE_DEPTH)
-        score_str = "0.00"
-
-        pov_score = info.get("score")
-        if pov_score is not None:
-            white_score = pov_score.white()
-            mate = white_score.mate()
-            if mate is not None:
-                score_str = f"#{mate}"
-            else:
-                cp = white_score.score(mate_score=MATE_SCORE)
-                if cp is not None:
-                    score_str = f"{cp / 100:.2f}"
-
-        pv = info.get("pv")
-        best_move = pv[0].uci() if pv else ""
-
-        return {
-            "score": score_str,
-            "best_move": best_move,
-            "depth": info.get("depth", 0),
-        }
+        analysis = analyse_position_cached(session["game"].board, session["score_cache"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    if analysis is None:
+        raise HTTPException(status_code=503, detail="Chess engine not available")
+    return position_eval(analysis)
 
 
 @router.post("/game/import", response_model=ImportPgnResponse)
@@ -181,12 +184,12 @@ def import_pgn_game(request: ImportPgnRequest):
     # Parallel analysis: phase 1 sequential replay (freezes opening context) →
     # phase 2 concurrent analysis on the engine pool → phase 3 in-order rebuild.
     try:
-        imported_game, evaluations = analyze_pgn(parsed)
+        imported_game, evaluations, analyses = analyze_pgn(parsed)
     except ValueError as illegal:
         raise HTTPException(status_code=400, detail=f"Illegal move in PGN: {illegal}")
 
     headers = clean_headers(parsed)
-    finalize_import(session, imported_game, evaluations, headers, request.profile_username)
+    finalize_import(session, imported_game, evaluations, headers, request.profile_username, analyses)
 
     return {
         "success": True,
@@ -248,7 +251,7 @@ def import_pgn_stream(request: ImportPgnRequest):
             evaluations[next_move] = build_one_insight(snapshots[next_move], analyses)
             next_move += 1
 
-        finalize_import(session, imported_game, evaluations, headers, request.profile_username)
+        finalize_import(session, imported_game, evaluations, headers, request.profile_username, analyses)
         yield sse({
             "type": "done",
             "success": True,
@@ -324,7 +327,7 @@ def import_batch_stream(request: BatchImportRequest):
             # Each analysed game becomes its own session -> reuses the review UI as-is.
             sid = game_manager.create_game()
             stats = finalize_import(game_manager.get_session(sid), imported_game,
-                                    evaluations, headers, profile_username)
+                                    evaluations, headers, profile_username, analyses)
 
             # Use the last *theoretical* opening (the current one is None once the
             # game leaves book), matching the /insights endpoint.

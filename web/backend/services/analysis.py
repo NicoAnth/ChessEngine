@@ -139,6 +139,40 @@ def _normalize(info: Any) -> List[Dict[str, Any]]:
     return info
 
 
+def analyse_position_cached(
+    board: chess.Board,
+    score_cache: Optional[Dict[str, Any]],
+) -> Optional[List[Dict[str, Any]]]:
+    """Multipv analysis of one position on the live engine, memoized by FEN in
+    `score_cache` (a session's cache: a position is analysed once, whether it was
+    reached as the 'after' of a move, the 'before' of the next one or by /analyze).
+    None when no engine is available."""
+    fen = board.fen()
+    if score_cache is not None and fen in score_cache:
+        return score_cache[fen]
+    engine_instance = EngineManager.get_instance()
+    if engine_instance is None:
+        return None
+    analysis = _normalize(engine_instance.analyze_position(
+        board, depth=ANALYSIS_DEPTH, multipv=ANALYSIS_MULTIPV))
+    if score_cache is not None:
+        score_cache[fen] = analysis
+    return analysis
+
+
+def position_eval(analysis: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Display eval of a position from its multipv analysis: White-POV score in
+    pawns as a string ("1.25"; a mate is +/-(MATE_SCORE - n)/100, e.g. "-99.97" =
+    Black mates in 3, "100.00" = Black is checkmated), best move (UCI), depth."""
+    top = analysis[0]
+    pv = top.get("pv")
+    return {
+        "score": f"{_pawns(top):.2f}",
+        "best_move": pv[0].uci() if pv else "",
+        "depth": top.get("depth", 0),
+    }
+
+
 def compute_move_insight(
     game: ChessGame,
     move: chess.Move,
@@ -146,33 +180,16 @@ def compute_move_insight(
     side: str,
     score_cache: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Analyze a single move (live path). Uses the shared single engine instance,
-    memoizing each unique FEN so a position is analysed once per import (P-02)."""
-    engine_instance = EngineManager.get_instance()
+    """Analyze a single, already played move (live path) on the shared live engine.
+
+    Both positions (before / after the move) go through `score_cache`: during a
+    game the 'before' position is the previous move's 'after', so with a session
+    cache each move costs one new engine search instead of two (S-2)."""
     opening_info = game.get_current_opening()
-
-    if engine_instance is None:
+    alt_info = analyse_position_cached(board_before, score_cache)
+    after_list = analyse_position_cached(game.board, score_cache) if alt_info is not None else None
+    if alt_info is None or after_list is None:
         return degraded_insight(move, board_before, side, opening_info)
-
-    # Analyze the position BEFORE the move (multipv for the alternatives), memoized
-    # by FEN so it can be reused as the previous move's "after" analysis.
-    before_fen = board_before.fen()
-    alt_info = score_cache.get(before_fen) if score_cache is not None else None
-    if alt_info is None:
-        alt_info = _normalize(engine_instance.analyze_position(
-            board_before, depth=ANALYSIS_DEPTH, multipv=ANALYSIS_MULTIPV))
-        if score_cache is not None:
-            score_cache[before_fen] = alt_info
-
-    # Analyze the position AFTER the move (also multipv) so it is reused as the NEXT
-    # move's "before" context (one analysis per position instead of two).
-    after_fen = game.board.fen()
-    after_list = score_cache.get(after_fen) if score_cache is not None else None
-    if after_list is None:
-        after_list = _normalize(engine_instance.analyze_position(
-            game.board, depth=ANALYSIS_DEPTH, multipv=ANALYSIS_MULTIPV))
-        if score_cache is not None:
-            score_cache[after_fen] = after_list
 
     detector = game.opening_detector
     current_index = len(game.board.move_stack) - 1
@@ -329,10 +346,11 @@ def build_evaluations(snapshots, analyses: Dict[str, Any]) -> List[Dict[str, Any
     return [build_one_insight(s, analyses) for s in snapshots]
 
 
-def analyze_pgn(parsed, progress: Optional[Callable[[int, int], None]] = None):
-    """Full parallel import of a parsed PGN. Returns (imported_game, evaluations)."""
+def analyze_pgn(parsed):
+    """Full parallel import of a parsed PGN.
+    Returns (imported_game, evaluations, analyses) — analyses = {fen: multipv list}."""
     game, snapshots = replay_and_snapshot(parsed)
     pool = EngineManager.get_pool()
-    analyses = analyze_fens_parallel(pool, snapshot_fens(snapshots), progress=progress) if pool is not None else {}
+    analyses = analyze_fens_parallel(pool, snapshot_fens(snapshots)) if pool is not None else {}
     evaluations = build_evaluations(snapshots, analyses)
-    return game, evaluations
+    return game, evaluations, analyses

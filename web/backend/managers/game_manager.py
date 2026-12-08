@@ -11,7 +11,8 @@ class GameManager:
         self.games[session_id] = {
             "game": ChessGame(),
             "move_evaluations": [],
-            "headers": {}
+            "headers": {},
+            "score_cache": {},  # fen -> multipv analysis (see services.analysis.analyse_position_cached)
         }
         return session_id
 
@@ -23,12 +24,6 @@ class GameManager:
         if not session:
             return None
         return session["game"]
-
-    def append_move_evaluation(self, session_id: str, evaluation: Dict[str, Any]) -> None:
-        session = self.get_session(session_id)
-        if not session:
-            return
-        session["move_evaluations"].append(evaluation)
 
 # Global instance
 game_manager = GameManager()
