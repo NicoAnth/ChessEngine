@@ -37,14 +37,14 @@ def _with_fake_engine(monkeypatch):
 
 def test_each_live_move_costs_one_engine_search(monkeypatch):
     engine = _with_fake_engine(monkeypatch)
-    sid = client.post("/game/new").json()["session_id"]
-    client.post("/game/analyze", json={"session_id": sid})          # start position: 1 search
+    sid = client.post("/api/game/new").json()["session_id"]
+    client.post("/api/game/analyze", json={"session_id": sid})          # start position: 1 search
     assert engine.calls == 1
     for uci in ("e2e4", "e7e5", "g1f3"):
-        r = client.post("/game/move", json={"session_id": sid, "uci": uci}).json()
+        r = client.post("/api/game/move", json={"session_id": sid, "uci": uci}).json()
         assert r["success"] and r["analysis"]["depth"] == 16      # eval comes with the move
     assert engine.calls == 4                                        # 1 per new position
-    client.post("/game/analyze", json={"session_id": sid})          # cached: no new search
+    client.post("/api/game/analyze", json={"session_id": sid})          # cached: no new search
     assert engine.calls == 4
 
 
@@ -60,14 +60,14 @@ def test_mate_scores_are_numeric_and_signed():
 
 def test_undo_takes_the_move_back_on_the_server(monkeypatch):
     _with_fake_engine(monkeypatch)
-    sid = client.post("/game/new").json()["session_id"]
+    sid = client.post("/api/game/new").json()["session_id"]
     for uci in ("e2e4", "e7e5"):
-        client.post("/game/move", json={"session_id": sid, "uci": uci})
-    r = client.post("/game/undo", json={"session_id": sid}).json()
+        client.post("/api/game/move", json={"session_id": sid, "uci": uci})
+    r = client.post("/api/game/undo", json={"session_id": sid}).json()
     assert r["undone_uci"] == "e7e5" and r["turn"] == "black"
-    assert [m["san"] for m in client.get(f"/game/{sid}/insights").json()["moves"]] == ["e4"]
+    assert [m["san"] for m in client.get(f"/api/game/{sid}/insights").json()["moves"]] == ["e4"]
     # The board really is back one move: Black can now play a different reply.
-    assert client.post("/game/move", json={"session_id": sid, "uci": "c7c5"}).json()["success"]
+    assert client.post("/api/game/move", json={"session_id": sid, "uci": "c7c5"}).json()["success"]
 
 
 def test_undo_rebuilds_the_opening_state():

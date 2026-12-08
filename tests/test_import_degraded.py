@@ -15,11 +15,11 @@ PGN = "[White \"bob\"]\n[Black \"alice\"]\n\n1. e4 e5 *"
 
 def test_imports_answer_503_without_engine_pool(monkeypatch):
     monkeypatch.setattr(EngineManager, "get_pool", classmethod(lambda cls: None))
-    sid = client.post("/game/new").json()["session_id"]
+    sid = client.post("/api/game/new").json()["session_id"]
     for path, body in [
-        ("/game/import", {"session_id": sid, "pgn": PGN}),
-        ("/game/import/stream", {"session_id": sid, "pgn": PGN}),
-        ("/game/batch/import/stream", {"pgn": PGN}),
+        ("/api/game/import", {"session_id": sid, "pgn": PGN}),
+        ("/api/game/import/stream", {"session_id": sid, "pgn": PGN}),
+        ("/api/game/batch/import/stream", {"pgn": PGN}),
     ]:
         r = client.post(path, json=body)
         assert r.status_code == 503, path

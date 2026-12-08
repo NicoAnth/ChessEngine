@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 import os
@@ -40,29 +40,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Register Routers
-app.include_router(game.router)
-app.include_router(profiles.router)
-app.include_router(engine.router)
+# Every API route lives under /api (the rest of the URL space is the UI).
+API_PREFIX = "/api"
+app.include_router(game.router, prefix=API_PREFIX)
+app.include_router(profiles.router, prefix=API_PREFIX)
+app.include_router(engine.router, prefix=API_PREFIX)
 
-@app.get("/api/health")
+
+@app.get(f"{API_PREFIX}/health")
 def health():
     return {"status": "ok", "message": "ChessEngine API is running"}
 
 
 # ── Serve the built frontend (mono-process: one server for API + UI) ──
-# Registered AFTER the routers so it never shadows /game, /profiles, /engine, /docs.
-# A single catch-all serves real build files (assets, images) and otherwise falls
-# back to index.html so the SPA can handle the route. No-op until the frontend is
-# built (web/frontend/dist), so dev / CI without a build are unaffected.
-_DIST = PROJECT_ROOT / "web" / "frontend" / "dist"
+# Registered AFTER the routers so it never shadows /api or /docs. A single
+# catch-all serves real build files (assets, images) and otherwise falls back to
+# index.html so the SPA can handle the route — except under /api, where an unknown
+# path is a real 404 (a typo in an API call must not look like a success). No-op
+# until the frontend is built (web/frontend/dist).
+_DIST = (PROJECT_ROOT / "web" / "frontend" / "dist").resolve()
 if _DIST.exists():
-    _DIST_ROOT = str(_DIST.resolve())
 
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
         candidate = (_DIST / full_path).resolve()
-        if full_path and str(candidate).startswith(_DIST_ROOT) and candidate.is_file():
+        if full_path and candidate.is_relative_to(_DIST) and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(_DIST / "index.html")
 

@@ -15,10 +15,10 @@ import type {
   UndoResult,
 } from './types';
 
-// Empty by default → same-origin relative URLs (mono-process: FastAPI serves this
+// Backend origin: empty by default → same-origin (mono-process: FastAPI serves this
 // build). In dev, .env.development sets VITE_API_URL=http://localhost:8000 so Vite
-// (:5173) reaches the backend (:8000).
-export const API_URL = import.meta.env.VITE_API_URL ?? '';
+// (:5173) reaches the backend (:8000). Every route lives under /api.
+export const API_URL = `${import.meta.env.VITE_API_URL ?? ''}/api`;
 
 /** An HTTP error from the API; `status` lets callers react (404 = session expired). */
 export class ApiError extends Error {
