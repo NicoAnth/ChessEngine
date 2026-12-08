@@ -15,11 +15,27 @@ if (-not (Test-Path $python)) {
     exit 1
 }
 
-# Build le frontend au premier lancement (ou si dist a ete nettoye).
-# Apres une modif d'UI, relance 'npm --prefix web/frontend run build' pour la refleter.
-if (-not (Test-Path $dist)) {
-    Write-Host "Build du frontend (premier lancement)..." -ForegroundColor Cyan
+# Dependances du frontend : (re)installe si package-lock.json est plus recent que la
+# derniere installation (ex. apres un git pull qui ajoute un paquet).
+$frontend = Join-Path $root "web\frontend"
+$lock = Join-Path $frontend "package-lock.json"
+$installed = Join-Path $frontend "node_modules\.package-lock.json"
+if (-not (Test-Path $installed) -or (Get-Item $lock).LastWriteTime -gt (Get-Item $installed).LastWriteTime) {
+    Write-Host "Installation des dependances du frontend..." -ForegroundColor Cyan
+    npm --prefix web/frontend install
+    if ($LASTEXITCODE -ne 0) { Write-Error "npm install a echoue"; exit 1 }
+    (Get-Item $installed).LastWriteTime = Get-Date
+}
+
+# Build le frontend s'il manque ou si une source est plus recente que le dernier build
+# (ex. apres un git pull). Aucun build si rien n'a change.
+$sources = @(Get-ChildItem (Join-Path $frontend "src"), (Join-Path $frontend "public") -Recurse -File)
+$sources += Get-Item (Join-Path $frontend "index.html"), $lock
+$newest = ($sources | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
+if (-not (Test-Path $dist) -or $newest -gt (Get-Item $dist).LastWriteTime) {
+    Write-Host "Build du frontend..." -ForegroundColor Cyan
     npm --prefix web/frontend run build
+    if ($LASTEXITCODE -ne 0) { Write-Error "Build du frontend echoue"; exit 1 }
 }
 
 Write-Host "ChessEngine -> $url   (Ctrl+C pour arreter)" -ForegroundColor Green
