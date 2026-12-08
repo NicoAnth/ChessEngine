@@ -1,6 +1,6 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles } from 'lucide-react';
-import { getClassificationColor } from '../lib/utils';
+import { getClassificationColor } from '../lib/classifications';
 import ClassificationIcon from './ClassificationIcon';
 import { useTheme } from '../hooks/useTheme';
 

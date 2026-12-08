@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, BarChart3, Gauge, Trophy, Target, Percent, Activity, Crosshair, TrendingUp, Shield, HelpCircle } from 'lucide-react';
 import type { SideStats, EvalPoint, DifficultyInfo, GameInfo, MoveInsight } from '../lib/types';
-import { getClassificationColor } from '../lib/utils';
+import { CLASSIFICATION_ORDER, getClassificationColor } from '../lib/classifications';
 import { useTheme } from '../hooks/useTheme';
 import ClassificationIcon from './ClassificationIcon';
 
@@ -579,17 +579,6 @@ function MiniMetric({
 }
 
 // ── Classification Breakdown ──
-
-const CLASSIFICATION_ORDER = [
-  'Meilleur coup',
-  'Excellent',
-  'Bon coup',
-  'Théorie',
-  'Super coup',
-  'Imprécision',
-  'Erreur',
-  'Grosse erreur',
-];
 
 function ClassificationBreakdown({
   label,

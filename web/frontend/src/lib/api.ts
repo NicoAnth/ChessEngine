@@ -1,0 +1,142 @@
+/**
+ * Typed client for the backend API (web/backend/routers). Every HTTP call of the
+ * app goes through here: one place for URLs, path encoding, errors and SSE parsing.
+ */
+import type {
+  BatchGameSummary,
+  EngineStatusResult,
+  ExternalGame,
+  GameInsights,
+  MoveResult,
+  NewGameResult,
+  PositionEval,
+  ProfileDetails,
+  ProfileSummary,
+  UndoResult,
+} from './types';
+
+// Empty by default → same-origin relative URLs (mono-process: FastAPI serves this
+// build). In dev, .env.development sets VITE_API_URL=http://localhost:8000 so Vite
+// (:5173) reaches the backend (:8000).
+export const API_URL = import.meta.env.VITE_API_URL ?? '';
+
+/** An HTTP error from the API; `status` lets callers react (404 = session expired). */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+/** True when the backend no longer knows the session (e.g. it restarted). */
+export function isSessionLost(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404;
+}
+
+async function errorFrom(response: Response): Promise<ApiError> {
+  const body = await response.json().catch(() => null);
+  const detail = body && typeof body.detail === 'string' ? body.detail : `HTTP ${response.status}`;
+  return new ApiError(response.status, detail);
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as T;
+}
+
+const enc = encodeURIComponent;
+
+/**
+ * POST a JSON body to a Server-Sent Events endpoint and call `onEvent` for every
+ * `data:` frame (parsed JSON), until the stream ends. Throws ApiError if the
+ * request itself fails (the routes validate before streaming).
+ */
+async function streamEvents<E>(path: string, body: unknown, onEvent: (event: E) => void): Promise<void> {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await errorFrom(response);
+  const reader = response.body?.getReader();
+  if (!reader) throw new ApiError(0, 'No response body');
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const flushLines = (final: boolean) => {
+    const lines = buffer.split('\n');
+    buffer = final ? '' : (lines.pop() ?? '');
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      let event: E;
+      try {
+        event = JSON.parse(line.slice(6)) as E;
+      } catch {
+        continue; // skip a malformed frame
+      }
+      onEvent(event); // may throw to abort the stream (e.g. an 'error' event)
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    flushLines(false);
+  }
+  flushLines(true);
+}
+
+// ── SSE events (see routers/game.py) ──
+
+export type ImportEvent =
+  | { type: 'progress'; current: number; total: number; side: string; san: string; classification: string }
+  | { type: 'done'; success: boolean; fen: string; turn: string; is_game_over: boolean; imported_moves: number; headers: Record<string, string> }
+  | { type: 'error'; message: string };
+
+export type BatchEvent =
+  | { type: 'batch_start'; batch_id: string; total_games: number }
+  | { type: 'batch_progress'; game_current: number; game_total: number; game_label: string; move_current: number; move_total: number }
+  | { type: 'game_done'; index: number; summary: BatchGameSummary }
+  | { type: 'game_error'; index: number; label: string; message: string }
+  | { type: 'done'; batch_id: string; total_games: number; analyzed: number };
+
+// ── Endpoints ──
+
+export const api = {
+  engineStatus: () => request<EngineStatusResult>('GET', '/engine/status'),
+
+  newGame: () => request<NewGameResult>('POST', '/game/new'),
+  move: (sessionId: string, uci: string) =>
+    request<MoveResult>('POST', '/game/move', { session_id: sessionId, uci }),
+  bestMove: (sessionId: string) => request<MoveResult>('POST', '/game/bestmove', { session_id: sessionId }),
+  undo: (sessionId: string) => request<UndoResult>('POST', '/game/undo', { session_id: sessionId }),
+  analyze: (sessionId: string) => request<PositionEval>('POST', '/game/analyze', { session_id: sessionId }),
+  insights: (sessionId: string) => request<GameInsights>('GET', `/game/${enc(sessionId)}/insights`),
+
+  /** Rebuild a session from a PGN without streaming (used to restore a lost session). */
+  importGame: (sessionId: string, pgn: string) =>
+    request<{ fen: string }>('POST', '/game/import', { session_id: sessionId, pgn }),
+  importGameStream: (sessionId: string, pgn: string, profile: string | null, onEvent: (e: ImportEvent) => void) =>
+    streamEvents<ImportEvent>('/game/import/stream', { session_id: sessionId, pgn, profile_username: profile }, onEvent),
+  importBatchStream: (pgn: string, profile: string | null, onEvent: (e: BatchEvent) => void) =>
+    streamEvents<BatchEvent>('/game/batch/import/stream', { pgn, profile_username: profile }, onEvent),
+
+  listProfiles: () => request<ProfileSummary[]>('GET', '/profiles'),
+  getProfile: (username: string) => request<ProfileDetails>('GET', `/profiles/${enc(username)}`),
+  createProfile: (username: string) => request<ProfileSummary>('POST', '/profiles', { username }),
+  deleteProfile: (username: string) => request<{ message: string }>('DELETE', `/profiles/${enc(username)}`),
+  linkChessCom: (username: string, chesscomUsername: string) =>
+    request<{ message: string }>('PUT', `/profiles/${enc(username)}/link/chesscom`, { chesscom_username: chesscomUsername }),
+  linkLichess: (username: string, lichessUsername: string) =>
+    request<{ message: string }>('PUT', `/profiles/${enc(username)}/link/lichess`, { lichess_username: lichessUsername }),
+  chessComGames: (username: string) => request<ExternalGame[]>('GET', `/profiles/${enc(username)}/chesscom/games`),
+  lichessGames: (username: string) => request<ExternalGame[]>('GET', `/profiles/${enc(username)}/lichess/games`),
+};

@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Chessboard } from 'react-chessboard';
 import { useChessGame } from './hooks/useChessGame';
+import { useProfiles } from './hooks/useProfiles';
 import { TopBar } from './components/TopBar';
 import { EvalBar } from './components/EvalBar';
 import { PlayerBanner } from './components/PlayerBanner';
@@ -15,8 +16,23 @@ import { BatchOverlay } from './components/BatchOverlay';
 import { BatchResults } from './components/BatchResults';
 import { BoardOverlay } from './components/BoardOverlay';
 import { OpeningBanner } from './components/OpeningBanner';
+import { PromotionPicker, type PromotionPiece } from './components/PromotionPicker';
 
 function App() {
+  const {
+    profiles,
+    activeProfileUsername,
+    activeProfileDetails,
+    refreshActiveProfile,
+    createProfile,
+    deleteProfile,
+    selectProfile,
+    linkChessComProfile,
+    fetchChessComGames,
+    linkLichessProfile,
+    fetchLichessGames,
+  } = useProfiles();
+
   const {
     fen,
     displayedAnalysisScore,
@@ -41,6 +57,7 @@ function App() {
     turn,
     moveCount,
     makeMove,
+    needsPromotionChoice,
     playComputerMove,
     importPgn,
     importGames,
@@ -55,19 +72,11 @@ function App() {
     clearGameInfo,
     evalChart,
     difficulty,
-    profiles,
-    activeProfileUsername,
-    activeProfileDetails,
-    createProfile,
-    deleteProfile,
-    selectProfile,
-    linkChessComProfile,
-    fetchChessComGames,
-    linkLichessProfile,
-    fetchLichessGames,
-  } = useChessGame();
+  } = useChessGame({ profileUsername: activeProfileUsername, onProfileDataChanged: refreshActiveProfile });
 
   const [showReport, setShowReport] = useState(false);
+  // A pawn dropped on the last rank waits here until the piece is chosen.
+  const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null);
   const [showProfiles, setShowProfiles] = useState(false);
   const isFlipped = boardOrientation === 'black';
   const topPlayer = isFlipped ? 'white' : 'black';
@@ -153,6 +162,10 @@ function App() {
                   }) => {
                     if (isReviewMode) return false;
                     if (!sourceSquare || !targetSquare) return false;
+                    if (needsPromotionChoice(sourceSquare, targetSquare)) {
+                      setPendingPromotion({ from: sourceSquare, to: targetSquare });
+                      return false;
+                    }
                     return makeMove(sourceSquare, targetSquare);
                   },
                   darkSquareStyle: { backgroundColor: 'var(--board-dark)' },
@@ -164,6 +177,16 @@ function App() {
                 boardOrientation={boardOrientation}
                 insight={currentInsight}
               />
+              {pendingPromotion && (
+                <PromotionPicker
+                  color={turn === 'White' ? 'w' : 'b'}
+                  onPick={(piece: PromotionPiece) => {
+                    makeMove(pendingPromotion.from, pendingPromotion.to, piece);
+                    setPendingPromotion(null);
+                  }}
+                  onCancel={() => setPendingPromotion(null)}
+                />
+              )}
             </div>
           </div>
 

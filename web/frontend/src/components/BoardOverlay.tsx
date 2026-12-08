@@ -10,7 +10,7 @@
 import { useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { MoveInsight } from '../lib/types';
-import { getClassificationColor } from '../lib/utils';
+import { getClassificationColor } from '../lib/classifications';
 import ClassificationIcon from './ClassificationIcon';
 
 type BoardOverlayProps = {

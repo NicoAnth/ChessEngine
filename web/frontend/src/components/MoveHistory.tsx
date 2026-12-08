@@ -2,11 +2,8 @@ import { useRef, useEffect, useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ScrollText, ChevronDown, ChevronUp, BookOpen } from 'lucide-react';
 import type { MoveInsight } from '../lib/types';
-import {
-  getClassificationColor,
-  getClassificationLabel,
-  formatScore,
-} from '../lib/utils';
+import { getClassificationColor, getClassificationLabel } from '../lib/classifications';
+import { formatScore } from '../lib/utils';
 import ClassificationIcon from './ClassificationIcon';
 import { useTheme } from '../hooks/useTheme';
 

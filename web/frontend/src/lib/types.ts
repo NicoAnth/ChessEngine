@@ -1,26 +1,82 @@
-// Empty by default → same-origin relative URLs (mono-process: FastAPI serves this
-// build). In dev, .env.development sets VITE_API_URL=http://localhost:8000 so Vite
-// (:5173) reaches the backend (:8000).
-export const API_URL = import.meta.env.VITE_API_URL ?? '';
+// Shapes of the backend API (web/backend). Requests and SSE events: lib/api.ts.
+import type { Classification } from './classifications';
 
 export type OpeningInfo = {
   eco?: string;
   name?: string;
 };
 
+/** One analysed move (services/analysis.py build_insight). Scores are in pawns from
+ *  the MOVER's point of view. A degraded insight (no engine) only has the first
+ *  fields + classification 'Inconnu'. */
 export type MoveInsight = {
   move_num: number;
   side: 'White' | 'Black';
   san: string;
   uci: string;
-  classification: string;
+  classification: Classification;
   move_quality: number;
   score_before: number;
   score_after: number;
-  score_change: number;
-  best_move: string | null;
+  score_change?: number;
+  best_move?: string | null;
   best_move_uci?: string;
   opening?: OpeningInfo | null;
+  player_move_rank?: number; // 0 = engine's best move, -1 = outside its top lines
+  position_complexity?: number;
+  top_moves_eval_drop?: number;
+  is_capture?: boolean;
+  is_critical?: boolean;
+};
+
+/** Eval of a position: White-POV pawns as a string (mates: see lib/utils.ts parseEval). */
+export type PositionEval = {
+  score: string;
+  best_move: string;
+  depth: number;
+};
+
+export type NewGameResult = {
+  session_id: string;
+  fen: string;
+  turn: 'white' | 'black';
+  is_game_over: boolean;
+};
+
+export type MoveResult = {
+  success: boolean;
+  fen: string;
+  is_check: boolean;
+  is_checkmate: boolean;
+  message?: string | null;
+  played_uci?: string | null;
+  analysis?: PositionEval | null; // eval after the move
+};
+
+export type UndoResult = {
+  fen: string;
+  turn: 'white' | 'black';
+  is_game_over: boolean;
+  undone_uci: string | null;
+};
+
+/** GET /game/{session_id}/insights */
+export type GameInsights = {
+  initial_fen: string;
+  opening: OpeningInfo | null;
+  last_opening: LastOpeningInfo | null;
+  moves: MoveInsight[];
+  white_stats: SideStats;
+  black_stats: SideStats;
+  headers: Record<string, string>;
+  eval_chart: EvalPoint[];
+  difficulty: DifficultyInfo | null;
+};
+
+export type EngineStatusResult = {
+  available: boolean;
+  engine_path: string;
+  error?: string | null;
 };
 
 export type LastOpeningInfo = {
