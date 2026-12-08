@@ -1,14 +1,16 @@
 # bench/ — filet de mesure perf (Palier 0)
 
 But : **prouver qu'une optimisation accélère l'analyse sans changer les résultats.**
-C'est le pré-requis de toute la roadmap perf (cf `OPTIMISATION.md` / audit perf) — on ne
-touche au moteur qu'une fois ce filet en place.
+C'est le pré-requis de toute la roadmap perf — on ne touche au moteur qu'une fois ce filet
+en place. Lancer via `./check.ps1 -Bench` (mode parallèle, 1 run) ou directement ci-dessous.
 
 ## Ce que ça mesure
 
-`perf_bench.py` rejoue **exactement** la boucle d'import de production
-(`web/backend/routers/game.py::import_pgn_game`) en appelant le vrai
-`compute_move_insight`. Il produit :
+`perf_bench.py` rejoue l'analyse de production avec le vrai code : `--mode parallel`
+reprend le chemin d'import actuel (`replay_and_snapshot` → `analyze_fens_parallel` →
+`build_evaluations`, comme `routers/game.py`), `--mode seq` (défaut) la boucle
+coup par coup du jeu en direct (`compute_move_insight` avec cache FEN). Les deux doivent
+produire le même snapshot. Il produit :
 
 1. un **chrono** : temps mur + ms/analyse + nombre de positions uniques (= analyses
    Stockfish réelles, après mémoïsation P-02) ;

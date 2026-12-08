@@ -1,81 +1,87 @@
-# CLAUDE.md — ChessEngine
+# CLAUDE.md — ChessEngine (« Caissa »)
 
-Guide de travail pour Claude Code sur ce dépôt. Lis-le avant d'agir.
+Carte du dépôt pour les agents. Le code est optimisé pour être compris et modifié par un agent : une source de vérité par concept, des modules courts avec une docstring qui dit leur rôle, des tests qui servent de spécification. Tenir ce fichier à jour à chaque changement de structure.
 
-## Vue d'ensemble
+## En une phrase
 
-Analyseur de parties d'échecs basé sur **python-chess + Stockfish (UCI)**. Le projet **bascule définitivement vers l'application web** (frontend « Caissa », `web/`). **Décision actée : l'app desktop Tkinter (`main.py` + `src/gui`, `src/user/profile.py`) est ABANDONNÉE et destinée à être supprimée** — ne plus y investir, ne plus maintenir la compatibilité desktop.
+Application web locale d'analyse de parties d'échecs : un frontend React (`web/frontend`) appelle une API FastAPI (`web/backend`, toutes les routes sous `/api`), qui s'appuie sur un petit cœur Python (`src/`) et sur Stockfish (binaire externe, UCI). Mono-utilisateur, sur `127.0.0.1`, sans authentification. L'ancienne app desktop Tkinter a été supprimée (historique git).
 
-Le **cœur d'analyse Python** (`src/core`, `src/engine`, `src/analysis`) reste : il alimente le backend web. ⚠️ Mais une partie de `src/analysis` n'est utilisée QUE par le desktop (`game_analyzer.py`, `game_difficulty.py`, `move_analyzer.py`, `tactical_analyzer.py`) — le web réimplémente ces logiques dans `web/backend/services`. Lors du retrait du desktop, ces modules desktop-only et `src/utils/config.py` (couplé à tkinter) partiront aussi ; le web garde `chess_game`, `engine_manager`, `move_classifier`, `player_stats`, `opening_detector`.
+UI en français ; code, noms et commits en anglais.
 
-Langue : l'**UI est en français**, le code et les commentaires sont souvent en anglais (incohérence assumée du projet).
+## Commandes
 
-## Architecture
+| Besoin | Commande (depuis la racine) |
+| --- | --- |
+| Tout vérifier avant un push (pas de CI) | `./check.ps1` (pytest + ESLint + tsc) ; `./check.ps1 -Bench` ajoute le banc perf |
+| Lancer en un clic (API + UI buildée, port 8000) | `start.bat` |
+| Lancer en dev (API :8000 + Vite :5173) | `./dev.ps1`, ou `preview_start` `backend` / `frontend` (`.claude/launch.json`) |
+| Backend seul | `venv\Scripts\python.exe -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8000` |
+| Rebuilder l'UI servie par le backend | `npm --prefix web/frontend run build` |
+| Tests seuls | `venv\Scripts\python.exe -m pytest -q` |
+| Banc perf + invariant d'analyse | `venv\Scripts\python.exe -u -m bench.perf_bench` (`--mode parallel`, `--update-baseline`) |
 
-```
-ChessEngine/
-├── src/                 # Cœur d'analyse Python (importé par le backend web)
-│   ├── core/            # ChessGame (wrapper chess.Board)
-│   ├── engine/          # EngineInstance — Stockfish via UCI
-│   ├── analysis/        # MoveClassifier, PlayerStats, OpeningDetector
-│   └── utils/config.py  # ENGINE_ANALYSIS / MOVE_CLASSIFICATION (sans UI, sans tkinter)
-├── web/
-│   ├── backend/         # API FastAPI (réutilise src/ via sys.path)
-│   │   ├── main.py      # app FastAPI, CORS (CORS_ORIGINS), logging, uvicorn:8000
-│   │   ├── config.py    # STOCKFISH_PATH (env) + PROFILE_DIR = user_profiles/web
-│   │   ├── routers/     # game.py (jeu/analyse/import SSE), profiles.py, engine.py
-│   │   ├── services/    # analysis.py, difficulty.py, chesscom.py, lichess.py
-│   │   └── managers/    # engine_manager, game_manager (sessions EN MÉMOIRE), profile_manager
-│   └── frontend/        # SPA React 19 + Vite 7 + TS + Tailwind v4
-│       └── src/         # hooks/useChessGame.ts = contrôleur central
-│                        # lib/types.ts → API_URL via VITE_API_URL (défaut localhost:8000)
-├── eco.json/            # DOSSIER : base ECO (ouvertures), ~8 Mo, vendored
-└── user_profiles/web/   # Profils JSON web (local, non versionné — PII)
-```
+Pièges d'environnement :
+- Seul le Python de `venv/` a les dépendances (le `python` du PATH non). Toujours lancer le backend **en module** depuis la racine (imports relatifs).
+- Sous Git Bash, `node`/`npx` ne sont pas dans le PATH : lancer ESLint/tsc/npm via PowerShell (ou `check.ps1`).
+- Le port 8000 peut être pris par un autre programme de la machine : passer `--port 8001` à uvicorn (l'UI buildée appelle la même origine, donc tout port marche).
+- Fichiers en CRLF dans la copie de travail (`core.autocrlf=true`) : normal, git normalise.
 
-Stack : **backend** = FastAPI / uvicorn / pydantic / python-chess ; **frontend** = React 19 / Vite 7 / chess.js / react-chessboard / axios + fetch(SSE) / framer-motion. **Stockfish** est un binaire externe (non inclus).
+## Où changer quoi
 
-## Lancer le projet (dev)
+| Pour… | Fichier(s) |
+| --- | --- |
+| Profondeur, multipv, score de mat, taille du pool, Hash | `src/utils/config.py` (`ENGINE_ANALYSIS`, seule source) |
+| Seuils de classification d'un coup | `src/utils/config.py` (`MOVE_CLASSIFICATION`) + `src/analysis/move_classifier.py` |
+| Libellés de classification | `src/analysis/classifications.py` **et** son miroir `web/frontend/src/lib/classifications.ts` (+ couleurs, ordre) |
+| Calcul d'un coup analysé (insight) | `web/backend/services/analysis.py` (`build_insight` pur ; `compute_move_insight` en direct) |
+| Précision, ACPL, compteurs | `src/analysis/player_stats.py` |
+| Difficulté de partie (1-10) | `web/backend/services/difficulty.py` |
+| Fin d'un import (session, stats, profil) | `web/backend/services/importer.py` (`finalize_import`) |
+| Routes de partie / import / lot | `web/backend/routers/game.py` |
+| Routes de profils, comptes Chess.com / Lichess | `web/backend/routers/profiles.py`, `services/chesscom.py`, `services/lichess.py` |
+| Contrat API (requêtes, réponses) | `web/backend/schemas.py` **et** son miroir `web/frontend/src/lib/types.ts` |
+| Tout appel HTTP du frontend, lecture SSE | `web/frontend/src/lib/api.ts` (seul endroit) |
+| Encodage des évals / affichage des mats | `services/analysis.py` `position_eval` + `web/frontend/src/lib/utils.ts` `parseEval` / `formatScore` |
+| État de la partie côté UI | `hooks/useChessGame.ts` (plateau + session), `useReviewNavigation.ts`, `useImport.ts`, `useProfiles.ts` |
+| Détection d'ouverture (base ECO) | `src/analysis/opening_detector.py` + `eco.json/` |
+| Sessions en mémoire, lots | `web/backend/managers/game_manager.py`, `batch_manager.py` |
+| Persistance des profils | `web/backend/managers/profile_manager.py` → `user_profiles/web/<slug>.json` |
+| Pool Stockfish | `src/engine/engine_manager.py` (`EngineInstance`, pool) + `web/backend/managers/engine_manager.py` (accès web) |
 
-Les serveurs sont configurés dans **`.claude/launch.json`** (commandes validées). Préférer `preview_start` (`backend`, `frontend`) à un lancement manuel.
+## Flux principaux
 
-- **Backend** (port 8000) : se lance **comme module depuis la racine** avec le **Python du venv** :
-  `venv\Scripts\python.exe -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8000`
-- **Frontend** (port 5173) : `npm --prefix web/frontend run dev`
-- Ou les deux d'un coup : `./dev.ps1`.
-- **Usage « 1 clic »** : `start.bat` (double-clic) lance **un seul serveur** — FastAPI sert l'API + le frontend buildé (`web/frontend/dist`) via un catch-all, et ouvre le navigateur sur `http://127.0.0.1:8000`. En mono-process les appels sont en **même origine** (`API_URL=''`) ; en dev Vite, `web/frontend/.env.development` fixe `VITE_API_URL=http://localhost:8000`. Après une modif d'UI, rebuilder (`npm --prefix web/frontend run build`) pour que `start.bat` la reflète.
+- **Coup en direct** : `POST /api/game/move` → `compute_move_insight` analyse la position avant et après avec le cache FEN de la session (une seule recherche Stockfish neuve par coup) → la réponse contient l'éval de la nouvelle position → l'UI recharge `GET /api/game/{id}/insights`. `POST /api/game/undo` reprend le coup côté serveur.
+- **Import d'une partie** : `POST /api/game/import/stream` (SSE). Phase 1 : rejeu séquentiel qui fige l'ouverture de chaque coup. Phase 2 : analyse parallèle des positions uniques sur le pool. Phase 3 : reconstruction ordonnée, puis `finalize_import`. Les analyses amorcent le cache de la session.
+- **Lot** : `POST /api/game/batch/import/stream` ; chaque partie devient une session normale, rouverte par l'UI via ses insights.
+- **Session perdue** (redémarrage, éviction) : l'API répond 404, l'UI recrée une session avec `POST /api/game/import` sur ses coups et rejoue l'action (`useChessGame.withSession`).
 
-Vérifs : `GET http://localhost:8000/engine/status` (Stockfish OK ?), UI sur `http://localhost:5173`, Swagger sur `/docs`.
+## Invariants à ne pas casser
 
-Deux pièges de lancement (déjà gérés dans `launch.json`) :
-1. **Plusieurs Python** sur la machine ; seul **`venv/`** a FastAPI/uvicorn. Ne pas compter sur le `python` du PATH.
-2. **`python web/backend/main.py` (script isolé) plante** sur un import relatif (`from ..config ...`). Toujours lancer **en mode module** (`-m uvicorn web.backend.main:app`) depuis la racine.
+- **Analyse déterministe** : `EngineInstance.analyze_position` envoie `ucinewgame` avant chaque recherche, donc un score ne dépend que de la position. C'est ce qui permet le pool parallèle et le cache. `bench/snapshots/baseline.json` est la référence : après tout changement d'analyse, `./check.ps1 -Bench` doit afficher « INVARIANT : OK », sinon re-baseliner volontairement.
+- **État d'ouverture** (`OpeningDetector`) mutable et dépendant de l'ordre : il n'est lu qu'en phase 1, jamais depuis un thread du pool.
+- **Mode dégradé** (pas de Stockfish) : les imports répondent 503 ; un coup sans analyse est classé `Inconnu`, exclu des stats, et une partie qui en contient n'est jamais rattachée à un profil.
+- **Profils** : écriture atomique (fichier temporaire + `os.replace`) sous verrou ; une partie réimportée remplace l'existante (même `source_key`).
+- **Sessions** en RAM, bornées : LRU au-delà de `MAX_SESSIONS` (200) ou après `SESSION_TTL_HOURS` (24 h).
+
+## Configuration (variables d'environnement)
+
+`STOCKFISH_PATH` (fallback machine dans `web/backend/config.py`), `POOL_SIZE` (6), `STOCKFISH_HASH_MB` (64), `MAX_SESSIONS`, `SESSION_TTL_HOURS`, `MAX_BATCHES`, `CORS_ORIGINS` (`http://localhost:5173`), `HOST`, et côté frontend `VITE_API_URL` (vide = même origine ; `.env.development` → `http://localhost:8000`).
 
 ## Workflow Git
 
-- **Commit et push directement autorisés** — pas besoin de demander confirmation avant de committer/pousser le travail demandé. **Pousser directement sur `master` est OK**, mais **toujours `git pull --rebase` avant si le remote a bougé** (rebaser plutôt que créer un merge commit). Une branche reste préférable pour les gros changements, mais ce n'est pas bloquant (les merger en fast-forward dans `master`).
-- **NE PAS signer les commits** : **aucun trailer `Co-Authored-By: Claude ...`** dans les messages de commit. Messages concis et factuels.
-- État du dépôt : `web/` est désormais **suivi et poussé** sur `origin/master` ; `node_modules`/`dist`/`.claude/settings.local.json` sont gitignorés. La branche est synchronisée avec le remote. Restent en working tree des changements **non commités et non liés** (suppressions de `AuditPanRetention/`, modifs `user_profiles/*.json`, `player_stats.py`) — à trancher par l'auteur ; ne pas committer la suppression d'`AuditPanRetention/` à l'aveugle (le remote y développe activement). Voir `OPTIMISATION.md` pour le plan de nettoyage.
+- **Pas de PR** : committer et pousser directement sur `master` (`git pull --rebase` avant si le remote a bougé, jamais de merge commit).
+- Commits petits, au format Conventional Commits, en anglais. **Aucun trailer `Co-Authored-By`**.
+- Lancer `./check.ps1` avant chaque push.
+- Ne jamais committer `user_profiles/` (PII, gitignoré).
 
-## Pièges critiques (à connaître avant de coder)
+## Sécurité
 
-- **Chemin Stockfish** : configurable via `STOCKFISH_PATH` (env), fallback machine dans `web/backend/config.py`. Si Stockfish bouge, ajuster la variable.
-- **Constantes d'analyse codées en dur côté web** : `services/analysis.py` (depth 16) et `services/difficulty.py` ré-implémentent la logique sans importer `src/utils/config.py` (`ENGINE_ANALYSIS`/`MOVE_CLASSIFICATION`). À unifier (cf `A-01`/`A-02` dans `OPTIMISATION.md`). Incohérence connue : `mate_score` = 100000 dans `routers/game.py` vs 10000 ailleurs.
-- **Sessions de jeu en mémoire** (`game_manager.py` = dict) : perdues au redémarrage du backend.
-- **Profils** : le web écrit dans `user_profiles/web/<slug>.json` (isolé). Ces fichiers contiennent de la PII et **ne doivent pas être commités** (gitignore à faire — cf `S-05`).
-- **API non authentifiée** : les endpoints (dont `DELETE /profiles/{username}`) n'ont aucun contrôle d'accès. Le backend bind `127.0.0.1` (usage local) — ne **jamais** l'exposer au réseau sans ajouter une auth (cf `S-03`).
+API non authentifiée (dont `DELETE /api/profiles/{username}`) : le backend écoute sur `127.0.0.1` uniquement. Ne jamais l'exposer au réseau sans ajouter une authentification et une vraie base de données.
 
-## Dette technique connue (ne pas s'en étonner)
+## Dette connue
 
-- **Tests pytest** sous `tests/` (smoke API, move_classifier, player_stats, difficulty) — à lancer **localement avant commit/push** (`venv\Scripts\python.exe -m pytest -q`). **Pas de CI** : volontairement retirée (petit projet perso, les tests tournent en local).
-- **God-files** web : `useChessGame.ts` (~710 l.), `GameReport.tsx` (~700 l.) — à découper (cf `Q-06`).
-- Résidus desktop encore sur disque (gitignorés) : `ChessEngine.spec`/`main.spec` (PyInstaller, obsolètes), `dist/`/`build/`, `Images/` (assets desktop à nettoyer). `venv/` reste nécessaire (il fait tourner le backend).
-- **`AuditPanRetention/`** : projet **sans rapport** committé par erreur, supprimé en working tree mais pas commité — le remote y développe activement, ne pas committer la suppression à l'aveugle.
-- `@app.on_event('startup')` déprécié (cf `D-06`).
-
-## Conventions de travail
-
-- Le cœur `src/` (analysis, engine, core) n'a plus qu'un **seul consommateur : le backend web**. Plus de compatibilité desktop à maintenir.
-- Toute nouvelle config (chemins, ports, URLs) : viser des **variables d'environnement** plutôt que du hardcodé.
-- Respecter le style du fichier voisin (densité de commentaires, nommage). Ne pas reformater du code non touché.
-- Plan d'optimisation et dette détaillés dans `OPTIMISATION.md` (findings `Q-`/`A-`/`P-`/`D-`/`M-`/`S-`).
+- Pas de tests frontend (pas de Vitest) : la logique pure de `lib/` est testée seulement à la main dans le navigateur.
+- Composants volumineux : `UserProfileModal.tsx` (~1 000 l.), `GameReport.tsx` (~730 l.), beaucoup de styles en ligne. À découper quand on y touche.
+- Bundle JS unique d'environ 570 ko (avertissement Vite) : pas de découpage en chunks.
+- `PlayerStats.calculate_phase_stats` existe mais n'est pas encore exposé par l'API (piste produit : stats par phase).
+- Les profils peuvent contenir des doublons importés avant la déduplication ; ils sont remplacés au prochain réimport de la même partie.

@@ -1,3 +1,5 @@
+> **ARCHIVE (2026-12-08)** — audit de juin 2026, conservé pour l'historique. Il ne décrit plus le code actuel : la carte à jour, les invariants et la dette restante sont dans `CLAUDE.md`.
+
 # 📊 Rapport d'Optimisation — ChessEngine (projet entier)
 
 > **⚠️ Mise à jour stratégique (2026-06-20)** : décision d'**abandonner le desktop** et de basculer 100 % web. Plusieurs chantiers de déduplication (`A-01`/`A-02`/`A-03`/`A-05`/`A-06`, `Q-12`, `D-07`) se résolvent désormais par **suppression du côté desktop** plutôt que par refactor à double compatibilité — une étape « retrait du desktop » devient le pivot du plan et précède la déduplication.

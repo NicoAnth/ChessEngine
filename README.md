@@ -34,6 +34,11 @@ ChessEngine/
 - **Node.js** (pour le frontend)
 - **Stockfish** (binaire externe) — chemin via la variable d'environnement `STOCKFISH_PATH` (sinon valeur par défaut). Télécharger sur [stockfishchess.org](https://stockfishchess.org).
 
+## Démarrage
+
+- **Usage** : double-clic sur `start.bat` — un seul serveur (API + interface buildée) sur le premier port libre à partir de 8000, et le navigateur s'ouvre.
+- **Vérifications avant un push** (pas de CI) : `./check.ps1` (pytest + ESLint + TypeScript), `./check.ps1 -Bench` pour le banc perf.
+
 ## Démarrage (dev)
 
 ```bash
@@ -47,12 +52,12 @@ venv\Scripts\python.exe -m uvicorn web.backend.main:app --host 127.0.0.1 --port 
 npm --prefix web/frontend run dev
 ```
 
-- UI : http://localhost:5173 · API / Swagger : http://localhost:8000/docs
-- Le frontend cible le backend via `VITE_API_URL` (défaut `http://localhost:8000`, voir `web/frontend/.env.example`).
+- UI : http://localhost:5173 · API sous `/api` (ex. `http://localhost:8000/api/engine/status`) · Swagger : http://localhost:8000/docs
+- En dev, le frontend cible le backend via `VITE_API_URL` (`web/frontend/.env.development` : `http://localhost:8000`) ; sans cette variable il appelle la même origine (cas de `start.bat`).
 
 > ⚠️ L'API n'a **pas d'authentification** (usage local mono-utilisateur) et écoute sur `127.0.0.1`. Ne l'exposez pas au réseau sans ajouter une authentification.
 
-Architecture détaillée, conventions et pièges : [CLAUDE.md](CLAUDE.md). Plan d'optimisation : [OPTIMISATION.md](OPTIMISATION.md).
+Carte du dépôt, invariants, conventions et dette connue : [CLAUDE.md](CLAUDE.md). Audit de juin 2026 (historique) : [docs/archive](docs/archive/OPTIMISATION-2026-06.md).
 
 ## Licence
 
