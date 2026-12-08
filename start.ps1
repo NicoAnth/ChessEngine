@@ -4,7 +4,11 @@ $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $python = Join-Path $root "venv\Scripts\python.exe"
 $dist = Join-Path $root "web\frontend\dist\index.html"
-$url = "http://127.0.0.1:8000"
+
+# Premier port libre a partir de 8000 (un autre programme peut deja occuper 8000).
+$port = 8000
+while ($port -lt 8020 -and (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) { $port++ }
+$url = "http://127.0.0.1:$port"
 
 if (-not (Test-Path $python)) {
     Write-Error "Python du venv introuvable : $python (cree le venv et installe web/backend/requirements.txt)"
@@ -31,4 +35,4 @@ Start-Job -ScriptBlock {
 } -ArgumentList $url | Out-Null
 
 # Un seul uvicorn (API + UI), lance EN MODULE depuis la racine avec le Python du venv.
-& $python -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8000
+& $python -m uvicorn web.backend.main:app --host 127.0.0.1 --port $port
