@@ -2,6 +2,9 @@
 # Le backend FastAPI sert l'API ET le frontend buildé. Pour l'usage : double-clique start.bat.
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
+# Tout ce qui suit (npm --prefix, uvicorn en module) suppose la racine du depot comme
+# dossier courant, quel que soit l'endroit d'ou start.bat (ou un raccourci) est lance.
+Set-Location $root
 $python = Join-Path $root "venv\Scripts\python.exe"
 $dist = Join-Path $root "web\frontend\dist\index.html"
 
@@ -22,7 +25,9 @@ $lock = Join-Path $frontend "package-lock.json"
 $installed = Join-Path $frontend "node_modules\.package-lock.json"
 if (-not (Test-Path $installed) -or (Get-Item $lock).LastWriteTime -gt (Get-Item $installed).LastWriteTime) {
     Write-Host "Installation des dependances du frontend..." -ForegroundColor Cyan
-    npm --prefix web/frontend install
+    # Lance DANS le dossier : npm 10 ignore --prefix pour 'install' et cherche package.json a la racine.
+    Push-Location $frontend
+    try { npm install } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { Write-Error "npm install a echoue"; exit 1 }
     (Get-Item $installed).LastWriteTime = Get-Date
 }
