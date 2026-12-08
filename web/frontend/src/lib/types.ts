@@ -1,4 +1,4 @@
-// Shapes of the backend API (web/backend). Requests and SSE events: lib/api.ts.
+// Shapes of the backend API — mirror of web/backend/schemas.py (keep field names in sync).
 import type { Classification } from './classifications';
 
 export type OpeningInfo = {

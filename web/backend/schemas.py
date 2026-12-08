@@ -1,5 +1,12 @@
+"""API request/response models — the contract with the frontend.
+
+Mirror: web/frontend/src/lib/types.ts (keep field names in sync).
+"""
 from pydantic import BaseModel, Field, ConfigDict
 from typing import Dict, Optional, List, Any
+
+from src.analysis.classifications import Classification
+
 
 class GameResponse(BaseModel):
     session_id: str
@@ -40,6 +47,103 @@ class UndoResponse(BaseModel):
     turn: str
     is_game_over: bool
     undone_uci: Optional[str] = None
+
+
+# ── Analysis output (GET /game/{session_id}/insights, batch summaries) ──
+
+class OpeningInfo(BaseModel):
+    eco: Optional[str] = None
+    name: Optional[str] = None
+
+
+class LastOpeningInfo(OpeningInfo):
+    move_index: Optional[int] = None  # ply index of the last move still in theory
+
+
+class MoveInsight(BaseModel):
+    """One analysed move (services/analysis.py build_insight). Scores in pawns from
+    the MOVER's point of view. A degraded insight (no engine) only fills the fields
+    up to `opening`, with classification UNKNOWN."""
+    model_config = ConfigDict(extra="allow")
+
+    move_num: int
+    side: str  # "White" | "Black"
+    san: str
+    uci: str
+    classification: Classification
+    move_quality: float
+    score_before: float
+    score_after: float
+    score_change: Optional[float] = None
+    best_move: Optional[str] = None
+    best_move_uci: Optional[str] = None
+    opening: Optional[OpeningInfo] = None
+    player_move_rank: Optional[int] = None  # 0 = engine's best, -1 = outside its top lines
+    position_complexity: Optional[float] = None
+    top_moves_eval_drop: Optional[float] = None
+    is_capture: Optional[bool] = None
+    is_critical: Optional[bool] = None
+
+
+class SideStats(BaseModel):
+    """src/analysis/player_stats.py calculate_player_stats (percentages 0-100)."""
+    precision: float
+    accuracy: float
+    avg_expected_points_loss: float
+    best_move_percentage: float
+    critical_accuracy: float
+    acpl: float
+    consistency: float
+    t1_accuracy: float  # accuracy when ahead
+    t2_accuracy: float  # accuracy when behind
+    counts: Dict[str, int]  # per Classification label
+    total_moves: int
+
+
+class Difficulty(BaseModel):
+    """services/difficulty.py calculate_difficulty (1-10)."""
+    overall: float
+    white: float
+    black: float
+
+
+class EvalPoint(BaseModel):
+    ply: int
+    score: float  # White-POV pawns after that ply
+
+
+class GameInsightsResponse(BaseModel):
+    initial_fen: str
+    opening: Optional[OpeningInfo] = None
+    last_opening: Optional[LastOpeningInfo] = None
+    moves: List[MoveInsight]
+    white_stats: SideStats
+    black_stats: SideStats
+    headers: Dict[str, str]
+    eval_chart: List[EvalPoint]
+    difficulty: Difficulty
+
+
+class BatchGameSummary(BaseModel):
+    """One game of a batch import (SSE `game_done` event and GET /game/batch/{id})."""
+    index: int
+    session_id: str  # reopen it with GET /game/{session_id}/insights
+    white: str
+    black: str
+    result: str
+    date: str = ""
+    eco: str = ""
+    opening: str = ""
+    moves: int
+    white_accuracy: Optional[float] = None
+    black_accuracy: Optional[float] = None
+    fen: str  # final position
+
+
+class BatchResponse(BaseModel):
+    batch_id: str
+    status: str  # "running" | "done"
+    games: List[BatchGameSummary]
 
 
 class ImportPgnRequest(BaseModel):

@@ -8,7 +8,8 @@ from typing import Dict, Any, List, Optional
 
 from ..schemas import (
     GameResponse, SessionRequest, MoveRequest, MoveResponse, UndoResponse,
-    ImportPgnRequest, ImportPgnResponse, AnalysisResponse, BatchImportRequest
+    ImportPgnRequest, ImportPgnResponse, AnalysisResponse, BatchImportRequest,
+    GameInsightsResponse, BatchGameSummary, BatchResponse,
 )
 from ..managers.game_manager import game_manager
 from ..managers.engine_manager import EngineManager
@@ -336,20 +337,20 @@ def import_batch_stream(request: BatchImportRequest):
                 or imported_game.get_current_opening()
                 or {}
             )
-            summary = {
-                "index": i,
-                "session_id": sid,
-                "white": headers.get("White", "?"),
-                "black": headers.get("Black", "?"),
-                "result": headers.get("Result", "*"),
-                "date": headers.get("Date", ""),
-                "eco": opening.get("eco", ""),
-                "opening": opening.get("name", ""),
-                "moves": len(evaluations),
-                "white_accuracy": stats["white_stats"].get("accuracy"),
-                "black_accuracy": stats["black_stats"].get("accuracy"),
-                "fen": imported_game.board.fen(),
-            }
+            summary = BatchGameSummary(
+                index=i,
+                session_id=sid,
+                white=headers.get("White", "?"),
+                black=headers.get("Black", "?"),
+                result=headers.get("Result", "*"),
+                date=headers.get("Date", ""),
+                eco=opening.get("eco", ""),
+                opening=opening.get("name", ""),
+                moves=len(evaluations),
+                white_accuracy=stats["white_stats"].get("accuracy"),
+                black_accuracy=stats["black_stats"].get("accuracy"),
+                fen=imported_game.board.fen(),
+            ).model_dump()
             batch_manager.add_game(batch_id, summary)
             yield sse({"type": "game_done", "index": i, "summary": summary})
 
@@ -364,7 +365,7 @@ def import_batch_stream(request: BatchImportRequest):
     )
 
 
-@router.get("/game/batch/{batch_id}")
+@router.get("/game/batch/{batch_id}", response_model=BatchResponse)
 def get_batch(batch_id: str):
     batch = batch_manager.get(batch_id)
     if batch is None:
@@ -372,7 +373,7 @@ def get_batch(batch_id: str):
     return batch
 
 
-@router.get("/game/{session_id}/insights")
+@router.get("/game/{session_id}/insights", response_model=GameInsightsResponse)
 def get_game_insights(session_id: str):
     session = game_manager.get_session(session_id)
     if not session:
