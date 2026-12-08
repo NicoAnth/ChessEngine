@@ -1,11 +1,3 @@
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-
-/** Merge Tailwind classes safely */
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
-
 /**
  * Engine scores arrive in pawns (string or number). A forced mate is encoded by
  * the backend as ±(MATE_PAWNS - n/100): 99.97 = mate in 3 for the side the score
@@ -42,12 +34,17 @@ export function scoreToBarPercent(score: string | number): number {
   return Math.max(2, Math.min(98, sigmoid * 100));
 }
 
-/** Display string: "+1.3", "-0.4", "M3" / "-M3" (mate in 3), "#" / "-#" (mate on board). */
+/** Typographic minus sign used in every displayed number. */
+export const MINUS = '\u2212';
+
+/** Display string: "+1.3", "−0.4", "M3" / "−M3" (mate in 3), "#" / "−#" (mate on board). */
 export function formatScore(score: string | number): string {
   const { pawns, mateIn } = parseEval(score);
-  const sign = pawns < 0 ? '-' : '';
+  const sign = pawns < 0 ? MINUS : '';
   if (mateIn !== null) {
     return mateIn === 0 ? `${sign}#` : `${sign}M${mateIn}`;
   }
-  return `${pawns > 0 ? '+' : ''}${pawns.toFixed(1)}`;
+  const rounded = Math.abs(pawns).toFixed(1);
+  if (rounded === '0.0') return '0.0';
+  return `${pawns > 0 ? '+' : sign}${rounded}`;
 }

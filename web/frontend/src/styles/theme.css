@@ -1,0 +1,110 @@
+/*
+ * Caissa design tokens — the ONLY place colours are defined.
+ * Identity « Marbre, ardoise et bronze », accent Glacier (maquette validée,
+ * https://claude.ai/artifact/59wugtns3vuv3G4gzKVFtp).
+ *
+ * Rules of the design (Nicolas): zones are separated by background contrast
+ * (--ground / --panel / --raise), never by borders, badges or pills; no blinking
+ * status dots. The dark theme is the default; ThemeProvider sets
+ * <html data-theme="light"> for the light one.
+ */
+
+:root {
+  /* Surfaces, from back to front */
+  --ground: #0F0E0C;   /* page */
+  --panel: #1A1815;    /* analysis panel, overlays */
+  --raise: #27241F;    /* hover, selected row, chart background, inputs */
+
+  /* Text */
+  --text: #F1ECE2;
+  --text-2: #B9B1A3;
+  --muted: #9A9284;
+
+  /* Accent: Glacier */
+  --accent: #7CC4FF;
+  --on-accent: #06243D;
+
+  /* Halo drawn around icons laid over the board or the chart */
+  --ring: #0F0E0C;
+
+  /* Evaluation bar and chart: White's share is light, Black's is dark */
+  --eval-white: #F1ECE2;
+  --eval-black: #2B2722;
+
+  /* Move classification colours (mirror: lib/classifications.ts slugs) */
+  --cls-theory: #C9A66B;      /* bronze */
+  --cls-brilliant: #22D3EE;
+  --cls-super: #7AA2FF;
+  --cls-best: #46D886;
+  --cls-excellent: #6BE29B;
+  --cls-good: #8EF0B5;
+  --cls-inaccuracy: #F7D154;
+  --cls-mistake: #FF9A3D;
+  --cls-blunder: #FF5A4E;
+  --cls-unknown: var(--muted);
+
+  /* Error text (no boxes: the colour carries the meaning) */
+  --danger: #FF7A6E;
+
+  /* Board « Glacier » (gris-bleu), the same in both themes */
+  --board-light: #DDE4EA;
+  --board-dark: #8597AA;
+  --board-ink-light: #3B4452;     /* coordinates on light squares */
+  --board-ink-dark: #120D05;      /* coordinates on dark squares */
+  --board-highlight: #5CB2FF;     /* last move squares, mixed into the square colour */
+  --board-arrow: #46D886;         /* engine's preferred move */
+  --board-shadow: 0 40px 80px -40px rgba(0, 0, 0, 0.7);
+
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --ground: #E7E4DE;
+  --panel: #FAF9F7;
+  --raise: #DAD6CE;
+
+  --text: #17150F;
+  --text-2: #48433A;
+  --muted: #5F594E;
+
+  --accent: #0B5A9C;
+  --on-accent: #FFFFFF;
+
+  --ring: #FAF9F7;
+
+  --eval-white: #FFFFFF;
+  --eval-black: #2B2722;
+
+  --cls-theory: #7A5A1E;
+  --cls-brilliant: #0B6A82;
+  --cls-super: #1D4ED8;
+  --cls-best: #0B6B34;
+  --cls-excellent: #17703F;
+  --cls-good: #226F49;
+  --cls-inaccuracy: #7A5200;
+  --cls-mistake: #B53C0B;
+  --cls-blunder: #B91C1C;
+
+  --danger: #B91C1C;
+
+  --board-shadow: 0 40px 80px -40px rgba(40, 36, 30, 0.45);
+
+  color-scheme: light;
+}
+
+/*
+ * Icons drawn ON the board keep the dark palette in both themes: they sit on the
+ * Glacier squares, which do not change with the theme.
+ */
+.on-board {
+  --cls-theory: #C9A66B;
+  --cls-brilliant: #22D3EE;
+  --cls-super: #7AA2FF;
+  --cls-best: #46D886;
+  --cls-excellent: #6BE29B;
+  --cls-good: #8EF0B5;
+  --cls-inaccuracy: #F7D154;
+  --cls-mistake: #FF9A3D;
+  --cls-blunder: #FF5A4E;
+  --ring: #0B0D10;
+}

@@ -1,0 +1,241 @@
+/*
+ * Caissa UI primitives (buttons, navigation, move cells, inputs, icons).
+ * Components compose these classes with Tailwind layout utilities; colours always
+ * come from styles/theme.css. No borders, badges or pills: emphasis is done with
+ * weight, colour and the --raise surface.
+ */
+
+.font-display {
+  font-family: 'Bricolage Grotesque Variable', 'Inter Variable', system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Small grey heading above a zone (« Évaluation », « Coups »…) */
+.section-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* ─── Buttons ─── */
+
+.btn {
+  background: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, filter 0.15s ease;
+}
+
+.btn:focus-visible,
+.text-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* Square icon button (navigation, theme, flip…) */
+.btn-icon {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  color: var(--text-2);
+}
+
+/* Text button, optionally with a leading icon */
+.btn-text {
+  height: 44px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.btn-icon:hover:not(:disabled),
+.btn-text:hover:not(:disabled) {
+  background: var(--raise);
+  color: var(--text);
+}
+
+/* The one filled button of a screen (« Importer un PGN ») */
+.btn-accent {
+  height: 44px;
+  padding: 0 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.btn-accent:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* Accent-coloured text link (« Rapport complet → ») */
+.btn-link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.btn-link:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* ─── Main navigation (Analyse / Rapport / Parties / Profil) ─── */
+
+.nav-tab {
+  height: 44px;
+  padding: 0 14px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.nav-tab:hover {
+  color: var(--text);
+}
+
+.nav-tab[aria-current='page'] {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 9px;
+}
+
+/* ─── Move list ─── */
+
+.move-cell {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.move-cell:hover,
+.move-cell[aria-current='step'] {
+  background: var(--raise);
+}
+
+.move-cell .san {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.move-cell[aria-current='step'] .san {
+  color: var(--accent);
+}
+
+.move-cell .delta {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Key moment under the chart (icon + move + classification) */
+.moment {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.moment:hover,
+.moment[aria-current='step'] {
+  background: var(--raise);
+}
+
+/* Clickable row of a list (games, profiles): only hover changes the surface */
+.list-row {
+  border-radius: 12px;
+  transition: background-color 0.15s ease;
+}
+
+.list-row:hover,
+.list-row[aria-current='true'] {
+  background: var(--raise);
+}
+
+/* ─── Inputs ─── */
+
+.text-input {
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--raise);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+}
+
+.text-input::placeholder {
+  color: var(--muted);
+}
+
+/* ─── Icons ─── */
+
+/* Classification glyph: the SVG is a mask, the colour is currentColor. */
+.cls-icon {
+  display: inline-block;
+  flex: none;
+  background: currentColor;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+}
+
+/* Thin halo in --ring around an icon drawn over the board or the chart.
+   Put it on a WRAPPER: a filter on the masked element itself would be masked away. */
+.icon-halo {
+  filter: drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring))
+    drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+/* ─── Eval chart ─── */
+
+.chart-zone {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+}
+
+.chart-zone:hover,
+.chart-zone:focus-visible {
+  background: rgba(127, 127, 127, 0.1);
+}

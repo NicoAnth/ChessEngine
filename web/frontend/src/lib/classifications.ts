@@ -1,6 +1,9 @@
 /**
  * Move classification labels — mirror of src/analysis/classifications.py
  * (the backend sends these French strings as-is). Keep both lists in sync.
+ *
+ * Each label also has a slug that names its colour (`--cls-<slug>` in
+ * styles/theme.css) and its glyph (assets/classifications/<slug>.svg).
  */
 export const Classification = {
   THEORY: 'Théorie',
@@ -18,44 +21,68 @@ export type Classification = (typeof Classification)[keyof typeof Classification
 
 /** Every label a real analysis can produce, in display order (report breakdown). */
 export const CLASSIFICATION_ORDER: Classification[] = [
+  Classification.THEORY,
+  Classification.SUPER,
   Classification.BEST,
   Classification.EXCELLENT,
   Classification.GOOD,
-  Classification.THEORY,
+  Classification.INACCURACY,
+  Classification.MISTAKE,
+  Classification.BLUNDER,
+];
+
+export type ClassificationSlug =
+  | 'theory' | 'brilliant' | 'super' | 'best' | 'excellent' | 'good'
+  | 'inaccuracy' | 'mistake' | 'blunder' | 'unknown';
+
+const SLUGS: Record<Classification, ClassificationSlug> = {
+  [Classification.THEORY]: 'theory',
+  [Classification.SUPER]: 'super',
+  [Classification.BEST]: 'best',
+  [Classification.EXCELLENT]: 'excellent',
+  [Classification.GOOD]: 'good',
+  [Classification.INACCURACY]: 'inaccuracy',
+  [Classification.MISTAKE]: 'mistake',
+  [Classification.BLUNDER]: 'blunder',
+  [Classification.UNKNOWN]: 'unknown',
+};
+
+/** Label → slug ('unknown' for any label this list does not know). */
+export function classificationSlug(classification: string): ClassificationSlug {
+  return SLUGS[classification as Classification] ?? 'unknown';
+}
+
+/** Label → CSS colour, theme-aware (`var(--cls-…)`). */
+export function getClassificationColor(classification: string): string {
+  return `var(--cls-${classificationSlug(classification)})`;
+}
+
+/** Moves worth pointing at: marked on the eval chart, listed as key moments,
+ *  counted under each player's accuracy. */
+export const NOTABLE_CLASSIFICATIONS: Classification[] = [
   Classification.SUPER,
   Classification.INACCURACY,
   Classification.MISTAKE,
   Classification.BLUNDER,
 ];
 
-const CLASSIFICATION_COLORS: Record<string, string> = {
-  [Classification.THEORY]: '#A78BFA',
-  [Classification.SUPER]: '#00E5FF',
-  [Classification.BEST]: '#3BD97B',
-  [Classification.EXCELLENT]: '#6BE29B',
-  [Classification.GOOD]: '#8EF0B5',
-  [Classification.INACCURACY]: '#F7C76E',
-  [Classification.MISTAKE]: '#FF6B6B',
-  [Classification.BLUNDER]: '#F44336',
+/** The labels that count as errors (« aucune erreur » when a side has none). */
+export const ERROR_CLASSIFICATIONS: Classification[] = [
+  Classification.INACCURACY,
+  Classification.MISTAKE,
+  Classification.BLUNDER,
+];
+
+const NOUNS: Partial<Record<Classification, [singular: string, plural: string]>> = {
+  [Classification.SUPER]: ['super coup', 'super coups'],
+  [Classification.INACCURACY]: ['imprécision', 'imprécisions'],
+  [Classification.MISTAKE]: ['erreur', 'erreurs'],
+  [Classification.BLUNDER]: ['grosse erreur', 'grosses erreurs'],
 };
 
-/** Classification → hex color (unknown labels fall back to the muted text color). */
-export function getClassificationColor(classification: string): string {
-  return CLASSIFICATION_COLORS[classification] ?? 'var(--text-muted)';
-}
-
-const CLASSIFICATION_LABELS: Record<string, string> = {
-  [Classification.THEORY]: 'Book',
-  [Classification.SUPER]: 'Super',
-  [Classification.BEST]: 'Best',
-  [Classification.EXCELLENT]: 'Excellent',
-  [Classification.GOOD]: 'Good',
-  [Classification.INACCURACY]: 'Inaccuracy',
-  [Classification.MISTAKE]: 'Mistake',
-  [Classification.BLUNDER]: 'Blunder',
-};
-
-/** Classification → short English label for fallback badges. */
-export function getClassificationLabel(classification: string): string {
-  return CLASSIFICATION_LABELS[classification] ?? classification;
+/** « 1 super coup », « 2 imprécisions » (lower-case label as fallback). */
+export function countLabel(classification: Classification, count: number): string {
+  const nouns = NOUNS[classification];
+  const noun = nouns ? nouns[count > 1 ? 1 : 0] : classification.toLowerCase();
+  return `${count} ${noun}`;
 }

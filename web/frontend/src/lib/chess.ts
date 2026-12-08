@@ -35,3 +35,8 @@ export function isPromotionMove(game: Chess, from: string, to: string): boolean 
     return false;
   }
 }
+
+/** Number of games in a PGN text (one [Event] tag per game): 2+ goes to batch analysis. */
+export function countPgnGames(pgn: string): number {
+  return (pgn.match(/\[Event\b/gi) ?? []).length;
+}

@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { api, isSessionLost } from '../lib/api';
-import type { AnalysisProgress } from '../components/AnalysisOverlay';
-import type { BatchGameSummary, BatchProgress } from '../lib/types';
+import { countPgnGames } from '../lib/chess';
+import type { AnalysisProgress, BatchGameSummary, BatchProgress } from '../lib/types';
 
 type Options = {
   sessionId: string | null;
@@ -12,11 +12,6 @@ type Options = {
   setIsBusy: (busy: boolean) => void;
   setAnalysisError: (message: string) => void;
 };
-
-/** Number of games in a PGN text (one [Event] tag per game). */
-function countGames(pgn: string): number {
-  return (pgn.match(/\[Event\b/gi) ?? []).length;
-}
 
 /**
  * Importing games: one PGN is analysed with per-move progress (SSE) into the
@@ -120,23 +115,26 @@ export function useImport({
 
   /** Route an import: 2+ games → batch analysis, a single game → per-move review flow. */
   const importGames = useCallback(
-    (text: string): Promise<boolean> => (countGames(text) >= 2 ? importBatch(text) : importPgn(text)),
+    (text: string): Promise<boolean> => (countPgnGames(text) >= 2 ? importBatch(text) : importPgn(text)),
     [importBatch, importPgn],
   );
 
-  /** Open one analysed game of a batch for review (each batch game is its own session). */
-  const loadBatchGame = useCallback(async (summary: BatchGameSummary): Promise<void> => {
-    if (summary.error || !summary.session_id || summary.session_id.startsWith('error-')) return;
+  /** Open one analysed game of a batch for review (each batch game is its own session).
+   *  The batch list stays, so the next game can be opened from the « Parties » tab. */
+  const loadBatchGame = useCallback(async (summary: BatchGameSummary): Promise<boolean> => {
+    if (summary.error || !summary.session_id || summary.session_id.startsWith('error-')) return false;
     try {
       setIsBusy(true);
       await loadSession(summary.session_id);
-      setBatchResults(null);
+      return true;
     } catch (e) {
       console.error('Failed to open batch game', e);
+      setAnalysisError("Impossible d'ouvrir cette partie : la session a peut-être expiré.");
+      return false;
     } finally {
       setIsBusy(false);
     }
-  }, [loadSession, setIsBusy]);
+  }, [loadSession, setIsBusy, setAnalysisError]);
 
   const closeBatchResults = useCallback(() => setBatchResults(null), []);
 

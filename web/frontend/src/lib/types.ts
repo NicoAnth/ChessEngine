@@ -228,3 +228,12 @@ export type ProfileDetails = {
   };
   history: ProfileHistoryItem[];
 };
+
+/** Progress of a single-game import (SSE `progress` events of /game/import/stream). */
+export type AnalysisProgress = {
+  current: number;
+  total: number;
+  side: string;
+  san: string;
+  classification: string;
+};

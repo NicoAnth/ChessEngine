@@ -333,3 +333,6 @@ export function useChessGame({ profileUsername, onProfileDataChanged }: Options)
     clearGameInfo,
   };
 }
+
+/** Everything the views read from and do to the current game. */
+export type ChessGame = ReturnType<typeof useChessGame>;

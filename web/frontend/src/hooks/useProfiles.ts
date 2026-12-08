@@ -116,3 +116,6 @@ export function useProfiles() {
     fetchLichessGames,
   };
 }
+
+/** Profiles state and actions, as the views receive them. */
+export type Profiles = ReturnType<typeof useProfiles>;
