@@ -25,6 +25,7 @@ Pièges d'environnement :
 - Sous Git Bash, `node`/`npx` ne sont pas dans le PATH : lancer ESLint/tsc/npm via PowerShell (ou `check.ps1`).
 - Le port 8000 peut être pris par un autre programme de la machine : passer `--port 8001` à uvicorn (l'UI buildée appelle la même origine, donc tout port marche).
 - Fichiers en CRLF dans la copie de travail (`core.autocrlf=true`) : normal, git normalise.
+- Le backend sert `web/frontend/dist`, qui n'est pas versionné : après un `git pull` qui touche l'UI, `start.bat` réinstalle les dépendances et rebuild tout seul ; en lançant uvicorn à la main, faire `npm --prefix web/frontend install` puis `run build`.
 
 ## Où changer quoi
 
@@ -32,7 +33,7 @@ Pièges d'environnement :
 | --- | --- |
 | Profondeur, multipv, score de mat, taille du pool, Hash | `src/utils/config.py` (`ENGINE_ANALYSIS`, seule source) |
 | Seuils de classification d'un coup | `src/utils/config.py` (`MOVE_CLASSIFICATION`) + `src/analysis/move_classifier.py` |
-| Libellés de classification | `src/analysis/classifications.py` **et** son miroir `web/frontend/src/lib/classifications.ts` (+ couleurs, ordre) |
+| Libellés de classification | `src/analysis/classifications.py` **et** son miroir `web/frontend/src/lib/classifications.ts` (+ ordre, slug ; la couleur est `--cls-<slug>` dans `styles/theme.css`) |
 | Calcul d'un coup analysé (insight) | `web/backend/services/analysis.py` (`build_insight` pur ; `compute_move_insight` en direct) |
 | Précision, ACPL, compteurs | `src/analysis/player_stats.py` |
 | Difficulté de partie (1-10) | `web/backend/services/difficulty.py` |
@@ -43,6 +44,12 @@ Pièges d'environnement :
 | Tout appel HTTP du frontend, lecture SSE | `web/frontend/src/lib/api.ts` (seul endroit) |
 | Encodage des évals / affichage des mats | `services/analysis.py` `position_eval` + `web/frontend/src/lib/utils.ts` `parseEval` / `formatScore` |
 | État de la partie côté UI | `hooks/useChessGame.ts` (plateau + session), `useReviewNavigation.ts`, `useImport.ts`, `useProfiles.ts` |
+| Onglets (Analyse, Rapport, Parties, Profil) | `web/frontend/src/App.tsx` (onglet actif, vues toujours montées) + une vue par onglet dans `src/views/` ; en-tête `components/AppHeader.tsx` |
+| Couleurs, polices, thème clair/sombre | `web/frontend/src/styles/theme.css` (seule source des couleurs : surfaces, texte, accent, classifications, échiquier) ; classes partagées (boutons, onglets, listes, icônes) dans `styles/ui.css` |
+| Textes français affichés (coup, éval, précision, ouverture, dates) | `web/frontend/src/lib/display.ts` (fonctions pures) |
+| Échiquier, pièces, flèche, barre d'éval, promotion | `web/frontend/src/components/board/` ; pièces `assets/pieces/*.svg` branchées dans `caissaPieces.tsx` |
+| Icônes de qualité d'un coup | `assets/classifications/<slug>.svg` (glyphes en `currentColor`) + `components/ClassificationIcon.tsx` (masque CSS) |
+| Panneau d'analyse (éval, dernier coup, précision, coups, courbe) | `web/frontend/src/components/analysis/` |
 | Détection d'ouverture (base ECO) | `src/analysis/opening_detector.py` + `eco.json/` |
 | Sessions en mémoire, lots | `web/backend/managers/game_manager.py`, `batch_manager.py` |
 | Persistance des profils | `web/backend/managers/profile_manager.py` → `user_profiles/web/<slug>.json` |
@@ -63,6 +70,15 @@ Pièges d'environnement :
 - **Profils** : écriture atomique (fichier temporaire + `os.replace`) sous verrou ; une partie réimportée remplace l'existante (même `source_key`).
 - **Sessions** en RAM, bornées : LRU au-delà de `MAX_SESSIONS` (200) ou après `SESSION_TTL_HOURS` (24 h).
 
+## Règles de design (UI)
+
+Validées par Nicolas (maquette « Caissa 2027 », identité « Marbre, ardoise et bronze »).
+- Pas de badges ni de pastilles autour d'un texte.
+- Pas de cadres ni de cartes à bordure : les zones se séparent par contraste de fond (`--ground` < `--panel` < `--raise`).
+- Pas de point de statut coloré ou clignotant : le statut de Stockfish est du texte.
+- Pas de rose ni de magenta. Accent « Glacier » (`--accent`), titres en Bricolage Grotesque (`.font-display`), texte en Inter.
+- Toute couleur passe par une variable de `theme.css` (jamais d'hex dans un composant) ; `.on-board` force la palette sombre des classifications sur l'échiquier.
+
 ## Configuration (variables d'environnement)
 
 `STOCKFISH_PATH` (fallback machine dans `web/backend/config.py`), `POOL_SIZE` (6), `STOCKFISH_HASH_MB` (64), `MAX_SESSIONS`, `SESSION_TTL_HOURS`, `MAX_BATCHES`, `CORS_ORIGINS` (`http://localhost:5173`), `HOST`, et côté frontend `VITE_API_URL` (vide = même origine ; `.env.development` → `http://localhost:8000`).
@@ -81,7 +97,7 @@ API non authentifiée (dont `DELETE /api/profiles/{username}`) : le backend éco
 ## Dette connue
 
 - Pas de tests frontend (pas de Vitest) : la logique pure de `lib/` est testée seulement à la main dans le navigateur.
-- Composants volumineux : `UserProfileModal.tsx` (~1 000 l.), `GameReport.tsx` (~730 l.), beaucoup de styles en ligne. À découper quand on y touche.
-- Bundle JS unique d'environ 570 ko (avertissement Vite) : pas de découpage en chunks.
+- ACPL gonflé par les mats : `player_stats.py` soustrait des scores de mat encodés à ±100 pions sans les plafonner (ex. 624 pour les Noirs dans la partie de l'Opéra).
+- La classification « Coup brillant » a sa couleur et son glyphe côté UI, mais aucun libellé backend ne la produit encore.
 - `PlayerStats.calculate_phase_stats` existe mais n'est pas encore exposé par l'API (piste produit : stats par phase).
 - Les profils peuvent contenir des doublons importés avant la déduplication ; ils sont remplacés au prochain réimport de la même partie.
