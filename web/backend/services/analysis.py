@@ -1,6 +1,16 @@
+"""Engine analysis of moves and games: the move insight (build_insight), the live
+path (one move at a time, with a session cache) and the parallel PGN import
+(phase 1 replay, phase 2 pool analysis, phase 3 in-order rebuild).
+
+An insight keeps the engine's top lines from the position before the move and its
+refutation line after it (ENGINE_ANALYSIS["line_plies"] plies each), and, for an
+imported PGN with clock comments, the move's clock time (services/clock.py).
+"""
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, Iterable, List, Optional
 import io
+import threading
 import chess
 import chess.pgn
 
@@ -9,12 +19,14 @@ from src.analysis.classifications import Classification
 from src.analysis.move_classifier import MoveClassifier
 from src.utils import config
 from ..managers.engine_manager import EngineManager
+from .clock import clock_times
 
 # Analysis parameters, read from the core config (single source of truth).
 ANALYSIS_DEPTH = config.ENGINE_ANALYSIS["analysis_depth"]
 LIVE_DEPTH = config.ENGINE_ANALYSIS["live_depth"]
 ANALYSIS_MULTIPV = config.ENGINE_ANALYSIS["multipv"]
 MATE_SCORE = config.ENGINE_ANALYSIS["mate_score"]
+LINE_PLIES = config.ENGINE_ANALYSIS["line_plies"]
 
 move_classifier = MoveClassifier()
 
@@ -22,6 +34,21 @@ move_classifier = MoveClassifier()
 def _pawns(analysis: Dict[str, Any]) -> float:
     """White-POV score of one engine analysis line, in pawns (mate -> MATE_SCORE)."""
     return analysis["score"].white().score(mate_score=MATE_SCORE) / 100
+
+
+def engine_line(board: chess.Board, analysis: Dict[str, Any], sign: int, plies: int = LINE_PLIES) -> Dict[str, Any]:
+    """One engine line played from `board`: its first `plies` moves in UCI and SAN,
+    and its score in pawns from the point of view given by `sign` (1 = White)."""
+    replay = board.copy(stack=False)
+    uci: List[str] = []
+    san: List[str] = []
+    for move in (analysis.get("pv") or [])[:plies]:
+        if move not in replay.legal_moves:
+            break
+        san.append(replay.san(move))
+        uci.append(move.uci())
+        replay.push(move)
+    return {"uci": uci, "san": san, "score": round(sign * _pawns(analysis), 2)}
 
 
 def degraded_insight(
@@ -111,6 +138,13 @@ def build_insight(
     # Determine if this is a critical position (matches original desktop logic)
     is_critical = abs(score_change) >= 0.5 or position_complexity > 0.7
 
+    # The engine's top lines before the move, and its best line after it: what the
+    # opponent would play against the move (the refutation, when it was an error).
+    board_after = board_before.copy(stack=False)
+    board_after.push(move)
+    lines = [engine_line(board_before, a, sign) for a in alt_info if a.get("pv")]
+    refutation = engine_line(board_after, after_list[0], sign) if after_list[0].get("pv") else None
+
     return {
         "move_num": move_num,
         "side": side,
@@ -129,6 +163,8 @@ def build_insight(
         "top_moves_eval_drop": round(float(top_moves_eval_drop), 3),
         "is_capture": is_capture,
         "is_critical": is_critical,
+        "lines": lines,
+        "refutation": refutation,
     }
 
 
@@ -295,6 +331,7 @@ def replay_and_snapshot(parsed):
     illegal move.
     """
     game = new_imported_game(parsed)
+    times = clock_times(parsed)
     snapshots: List[Dict[str, Any]] = []
     for idx, move in enumerate(parsed.mainline_moves()):
         if move not in game.board.legal_moves:
@@ -318,6 +355,8 @@ def replay_and_snapshot(parsed):
             "after_fen": game.board.fen(),
             "opening_info": opening_info,
             "is_opening_move": is_opening_move,
+            "clock": times[idx]["clock"],
+            "time_spent": times[idx]["time_spent"],
         })
     return game, snapshots
 
@@ -333,16 +372,23 @@ def snapshot_fens(snapshots) -> List[str]:
 
 def build_one_insight(s, analyses: Dict[str, Any]) -> Dict[str, Any]:
     """Build the insight for ONE snapshot from precomputed analyses, falling back to
-    a degraded insight if its position(s) failed or no engine was available."""
+    a degraded insight if its position(s) failed or no engine was available. The
+    move's clock time, when the PGN had one, is added either way."""
     alt = analyses.get(s["before_fen"])
     aft = analyses.get(s["after_fen"])
-    if alt is None or aft is None:
-        return degraded_insight(s["move"], s["board_before"], s["side"], s["opening_info"])
-    try:
-        return build_insight(
-            s["move"], s["board_before"], s["side"], alt, aft, s["opening_info"], s["is_opening_move"])
-    except Exception:
-        return degraded_insight(s["move"], s["board_before"], s["side"], s["opening_info"])
+    insight = None
+    if alt is not None and aft is not None:
+        try:
+            insight = build_insight(
+                s["move"], s["board_before"], s["side"], alt, aft, s["opening_info"], s["is_opening_move"])
+        except Exception:
+            insight = None
+    if insight is None:
+        insight = degraded_insight(s["move"], s["board_before"], s["side"], s["opening_info"])
+    if s.get("clock") is not None:
+        insight["clock"] = s["clock"]
+        insight["time_spent"] = s.get("time_spent")
+    return insight
 
 
 def build_evaluations(snapshots, analyses: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -360,3 +406,43 @@ def analyze_pgn(parsed):
     analyses = analyze_fens_parallel(pool, snapshot_fens(snapshots)) if pool is not None else {}
     evaluations = build_evaluations(snapshots, analyses)
     return game, evaluations, analyses
+
+
+# ── « Find the move » attempts (Rapport moments, Entraînement) ──
+
+class _BoundedCache(OrderedDict):
+    """FEN -> analysis, forgetting the oldest entries beyond `size`."""
+
+    def __init__(self, size: int):
+        super().__init__()
+        self.size = size
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self.move_to_end(key)
+        while len(self) > self.size:
+            self.popitem(last=False)
+
+
+_attempt_cache = _BoundedCache(512)
+_attempt_lock = threading.Lock()
+
+
+def judge_attempt(fen: str, uci: str) -> Optional[Dict[str, Any]]:
+    """The insight of playing `uci` in `fen`, classified exactly like a game move
+    (same depth, same classifier), so a training attempt is judged like the game.
+    Positions are cached, so retrying the same exercise costs one search. Raises
+    ValueError for an unreadable FEN or an illegal move; None without an engine."""
+    board = chess.Board(fen)
+    move = chess.Move.from_uci(uci)
+    if move not in board.legal_moves:
+        raise ValueError(f"Illegal move {uci}")
+    side = "White" if board.turn == chess.WHITE else "Black"
+    after = board.copy(stack=False)
+    after.push(move)
+    with _attempt_lock:  # the cache is shared by concurrent requests
+        alt_info = analyse_position_cached(board, _attempt_cache)
+        after_list = analyse_position_cached(after, _attempt_cache) if alt_info is not None else None
+    if alt_info is None or after_list is None:
+        return None
+    return build_insight(move, board, side, alt_info, after_list, None, False)

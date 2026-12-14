@@ -3,7 +3,8 @@
 The game export streams NDJSON (about 25 games per second without a token), so
 `iter_games` yields games as they arrive and the caller can stop early. The PGN
 is the one Lichess writes itself (`pgnInJson`), with every header: its [Site]
-gives the same identity as a PGN file downloaded from Lichess.
+gives the same identity as a PGN file downloaded from Lichess. It carries the clock
+after each move ([%clk], `clocks=true`), read by services/clock.py.
 Only standard games that were actually played are kept.
 """
 import json
@@ -94,7 +95,7 @@ class LichessService:
         the played standard ones (ExternalGame dicts). Raises ExternalServiceError
         if the export cannot be read."""
         params = {"max": max_games, "pgnInJson": "true", "moves": "true", "tags": "true",
-                  "opening": "true", "clocks": "false", "evals": "false"}
+                  "opening": "true", "clocks": "true", "evals": "false"}
         try:
             response = requests.get(f"{BASE_URL}/games/user/{username}", params=params, stream=True,
                                     headers={**HEADERS, "Accept": "application/x-ndjson"}, timeout=TIMEOUT)

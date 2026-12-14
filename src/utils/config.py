@@ -12,6 +12,7 @@ ENGINE_ANALYSIS = {
     "analysis_depth": 16,         # Move insights + PGN/batch import (the reference analysis)
     "live_depth": 15,             # Live endpoints: engine move (/game/bestmove), eval (/game/analyze)
     "multipv": 3,                 # Number of alternative moves to consider
+    "line_plies": 8,              # Plies kept of each engine line (best lines, refutation)
     "mate_score": 10000,          # Centipawn value assigned to a forced mate
     "engine_threads_per_instance": 1,  # threads used by each Stockfish instance
     "hash_mb": int(os.environ.get("STOCKFISH_HASH_MB", "64")),  # transposition table size per instance
