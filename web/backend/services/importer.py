@@ -1,20 +1,22 @@
-"""Shared steps of every game import (single PGN, SSE stream, batch).
+"""Shared steps of every game import (single PGN, SSE stream, batch, profile sync).
 
-The three import endpoints used to repeat the same "finish the import" code:
-store the analysed game in its session, compute both sides' stats and the
-difficulty, attach the game to the active profile, format headers for display.
-It lives here once, so the routers only parse requests and stream progress.
+The import endpoints used to repeat the same "finish the import" code: store the
+analysed game in its session, compute both sides' stats and the difficulty,
+attach the game to the active profile, format headers for display. It lives here
+once, so the routers only parse requests and stream progress.
 """
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import chess
+import chess.pgn
 
 from src.analysis.classifications import Classification
 from src.analysis.player_stats import PlayerStats
 from src.core.chess_game import ChessGame
 from ..managers.profile_manager import profile_manager
+from .analysis import build_evaluations, iter_analyze_fens, replay_and_snapshot, snapshot_fens
 from .difficulty import calculate_difficulty
 
 logger = logging.getLogger(__name__)
@@ -66,6 +68,80 @@ def is_degraded(evaluations: List[Dict[str, Any]]) -> bool:
     return any(ev.get("classification") == Classification.UNKNOWN for ev in evaluations)
 
 
+class GameAnalysis:
+    """One parsed game analysed on the engine pool.
+
+    Phase 1 (sequential replay, which freezes each ply's opening context) runs in
+    the constructor and raises ValueError on an illegal move. Iterating `run()`
+    analyses the game's unique positions in parallel and yields (done, total) as
+    each one completes; `evaluations` then gives the move insights in order.
+    Stopping the iteration early cancels the positions not started yet.
+    """
+
+    def __init__(self, pool, parsed):
+        self.pool = pool
+        self.game, self.snapshots = replay_and_snapshot(parsed)
+        self.fens = snapshot_fens(self.snapshots)
+        self.position_total = len(dict.fromkeys(self.fens))
+        self.analyses: Dict[str, Any] = {}
+
+    def run(self) -> Iterator[Tuple[int, int]]:
+        for fen, info, done, total in iter_analyze_fens(self.pool, self.fens):
+            self.analyses[fen] = info
+            yield done, total
+
+    @property
+    def evaluations(self) -> List[Dict[str, Any]]:
+        return build_evaluations(self.snapshots, self.analyses)
+
+
+def export_pgn(headers: Dict[str, str], board: chess.Board) -> str:
+    """The game as a PGN text: its headers and the moves played on `board`."""
+    pgn_game = chess.pgn.Game.from_board(board)
+    for name, value in headers.items():
+        pgn_game.headers[name] = value
+    return str(pgn_game)
+
+
+def phase_summary(moves: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One side's accuracy, move count and move-quality counts per game phase."""
+    return {
+        phase: {key: stats.get(key) for key in ("accuracy", "precision", "total_moves", "counts")}
+        for phase, stats in player_stats.calculate_phase_stats(moves).items()
+    }
+
+
+def attach_to_profile(
+    profile_username: str,
+    game: ChessGame,
+    evaluations: List[Dict[str, Any]],
+    headers: Dict[str, str],
+    stats: Dict[str, Any],
+) -> bool:
+    """Store an analysed game in a profile, with its per-phase stats and PGN.
+    A degraded game (some moves without engine analysis) is never attached: its
+    stats would be wrong. Returns True when the game was stored."""
+    if is_degraded(evaluations):
+        logger.warning("Not attaching a partially analysed game to profile '%s'", profile_username)
+        return False
+    white, black = split_sides(evaluations)
+    try:
+        profile_manager.add_imported_game(
+            username=profile_username,
+            headers=headers,
+            move_evaluations=evaluations,
+            white_stats=stats["white_stats"],
+            black_stats=stats["black_stats"],
+            difficulty=stats["difficulty"],
+            phase_stats={"white": phase_summary(white), "black": phase_summary(black)},
+            pgn=export_pgn(headers, game.board),
+        )
+        return True
+    except Exception as e:
+        logger.warning("Failed to attach imported game to profile '%s': %s", profile_username, e)
+        return False
+
+
 def finalize_import(
     session: Dict[str, Any],
     game: ChessGame,
@@ -75,8 +151,7 @@ def finalize_import(
     analyses: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Store an analysed game in its session, compute its stats and attach it to
-    the profile (if any). A degraded game (some moves without engine analysis) is
-    never attached: its stats would be wrong. Returns the stats dict (see game_stats)."""
+    the profile (if any, see attach_to_profile). Returns the stats dict (see game_stats)."""
     session["game"] = game
     session["move_evaluations"] = evaluations
     session["headers"] = headers
@@ -85,18 +160,6 @@ def finalize_import(
     session["score_cache"] = {fen: a for fen, a in (analyses or {}).items() if a is not None}
 
     stats = game_stats(evaluations)
-    if profile_username and is_degraded(evaluations):
-        logger.warning("Not attaching a partially analysed game to profile '%s'", profile_username)
-    elif profile_username:
-        try:
-            profile_manager.add_imported_game(
-                username=profile_username,
-                headers=headers,
-                move_evaluations=evaluations,
-                white_stats=stats["white_stats"],
-                black_stats=stats["black_stats"],
-                difficulty=stats["difficulty"],
-            )
-        except Exception as e:
-            logger.warning("Failed to attach imported game to profile '%s': %s", profile_username, e)
+    if profile_username:
+        attach_to_profile(profile_username, game, evaluations, headers, stats)
     return stats

@@ -24,10 +24,10 @@ from ..services.analysis import (
     replay_and_snapshot,
     snapshot_fens,
     build_one_insight,
-    build_evaluations,
     iter_analyze_fens,
 )
 from ..services.importer import (
+    GameAnalysis,
     sse,
     clean_headers,
     display_headers,
@@ -305,30 +305,28 @@ def import_batch_stream(request: BatchImportRequest):
 
             # Phase 1: replay (skip-and-continue on an illegal game).
             try:
-                imported_game, snapshots = replay_and_snapshot(parsed)
+                analysis = GameAnalysis(pool, parsed)
             except ValueError as illegal:
                 yield sse({"type": "game_error", "index": i, "label": label,
                            "message": f"Illegal move: {illegal}"})
                 continue
 
-            fens = snapshot_fens(snapshots)
-            pos_total = len(dict.fromkeys(fens))
+            pos_total = analysis.position_total
             yield sse({"type": "batch_progress", "game_current": i + 1, "game_total": total,
                        "game_label": label, "move_current": 0, "move_total": pos_total})
 
             # Phase 2: analyse this game's positions on the pool, streaming progress.
-            analyses: Dict[str, Any] = {}
-            for fen, info, done, _t in iter_analyze_fens(pool, fens):
-                analyses[fen] = info
+            for done, _t in analysis.run():
                 yield sse({"type": "batch_progress", "game_current": i + 1, "game_total": total,
                            "game_label": label, "move_current": done, "move_total": pos_total})
 
-            evaluations = build_evaluations(snapshots, analyses)
+            imported_game = analysis.game
+            evaluations = analysis.evaluations
 
             # Each analysed game becomes its own session -> reuses the review UI as-is.
             sid = game_manager.create_game()
             stats = finalize_import(game_manager.get_session(sid), imported_game,
-                                    evaluations, headers, profile_username, analyses)
+                                    evaluations, headers, profile_username, analysis.analyses)
 
             # Use the last *theoretical* opening (the current one is None once the
             # game leaves book), matching the /insights endpoint.

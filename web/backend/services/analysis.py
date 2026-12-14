@@ -231,9 +231,15 @@ def iter_analyze_fens(
     done = 0
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         futures = {ex.submit(work, fen): fen for fen in unique_fens}
-        for fut in as_completed(futures):
-            done += 1
-            yield futures[fut], fut.result(), done, total
+        try:
+            for fut in as_completed(futures):
+                done += 1
+                yield futures[fut], fut.result(), done, total
+        finally:
+            # A consumer that stops early (a cancelled sync, a closed stream) only
+            # waits for the positions already running, not for the whole game.
+            for fut in futures:
+                fut.cancel()
 
 
 def analyze_fens_parallel(
