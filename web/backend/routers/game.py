@@ -36,6 +36,7 @@ from ..services.importer import (
     finalize_import,
 )
 from ..services.clock import game_time_summaries
+from ..services.game_report import game_report
 from ..services.key_moments import game_key_moments
 
 logger = logging.getLogger(__name__)
@@ -403,4 +404,5 @@ def get_game_insights(session_id: str):
         "key_moments": game_key_moments(move_evaluations),
         "white_time": times["white"],
         "black_time": times["black"],
+        "report": game_report(move_evaluations, session.get("headers", {})),
     }

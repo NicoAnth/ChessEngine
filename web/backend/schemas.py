@@ -159,6 +159,69 @@ class KeyMoments(BaseModel):
     black: List[KeyMoment]
 
 
+# ── The Rapport's story of the game (services/game_report.py); chances in % for White ──
+
+class StorySegment(BaseModel):
+    from_ply: int
+    to_ply: int
+    state: str  # 'white_winning' | 'white' | 'equal' | 'black' | 'black_winning'
+
+
+class BestMoment(BaseModel):
+    ply: int
+    chance: float  # the side's own winning chances
+
+
+class SlippedWin(BestMoment):
+    side: str
+
+
+class GameStory(BaseModel):
+    plies: int
+    segments: List[StorySegment]
+    share: Dict[str, float]  # % of the plies: white better, equal, black better
+    best: Dict[str, Optional[BestMoment]]  # each side's best moment ('white', 'black')
+    decided_at: Optional[int] = None  # from this ply on, the winner never fell under 70 %
+    winner: Optional[str] = None
+    termination: Optional[str] = None  # 'time' | 'resignation' | 'checkmate' | 'abandoned'
+    comeback: bool                     # the winner was under 30 % at some point
+    against_eval: bool                 # the winner was worse after the last move
+    slipped: List[SlippedWin]          # a side that was winning (85 %) and did not win
+
+
+class OpeningFacts(BaseModel):
+    eco: Optional[str] = None
+    name: Optional[str] = None
+    book_until_ply: int  # last move still in the opening book (0 = none)
+    left_by: Optional[str] = None  # side whose move left the book
+    end_ply: int  # last ply of the opening phase
+    chance_at_end: Optional[float] = None
+
+
+class PhasePlay(BaseModel):
+    phase: str  # 'opening' | 'middlegame' | 'endgame'
+    moves: int
+    first_move: Optional[int] = None
+    last_move: Optional[int] = None
+    accuracy: Optional[float] = None
+    inaccuracies: int
+    mistakes: int
+    blunders: int
+
+
+class GameError(KeyMoment):
+    punished: bool  # the opponent's reply was the right one
+    serious: bool   # Erreur or Grosse erreur (else Imprécision)
+
+
+class GameReport(BaseModel):
+    story: GameStory
+    opening: OpeningFacts
+    phases: Dict[str, List[PhasePlay]]  # 'white', 'black'
+    errors: List[GameError]
+    cadence: str  # services/profile_stats.cadence_of
+
+
 class GameInsightsResponse(BaseModel):
     initial_fen: str
     opening: Optional[OpeningInfo] = None
@@ -172,6 +235,7 @@ class GameInsightsResponse(BaseModel):
     key_moments: KeyMoments
     white_time: Optional[TimeSummary] = None
     black_time: Optional[TimeSummary] = None
+    report: GameReport
 
 
 class BatchGameSummary(BaseModel):
