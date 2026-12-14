@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { useProfileStats } from '../../../hooks/useProfileStats';
 import { CLASSIFICATION_ORDER, getClassificationColor } from '../../../lib/classifications';
 import {
-  RESULT_NAME, SIDE_NAME, formatScorePct, formatShortDate, formatSigned, formatStat, gamesCount, resultCount,
+  RESULT_NAME, SIDE_NAME, formatDuration, formatScorePct, formatShortDate, formatSigned, formatStat, gamesCount, resultCount,
 } from '../../../lib/display';
 import type { CadenceKey, PlatformKey, ProfileDetails, ProfileStats, StatsFilters } from '../../../lib/types';
 import ClassificationIcon from '../../ClassificationIcon';
@@ -47,6 +47,7 @@ export function ProfileDashboard({ details }: { details: ProfileDetails }) {
             <MoveQuality stats={stats} />
             <Phases stats={stats} />
             <Situations stats={stats} />
+            <TimeManagement stats={stats} />
             <Ratings stats={stats} />
             {stats.by_cadence.length > 1 && (
               <Section label="Par cadence"><GroupTable rows={stats.by_cadence} nameHeader="Cadence" /></Section>
@@ -212,6 +213,34 @@ function Situations({ stats }: { stats: ProfileStats }) {
   return (
     <Section label="Précision selon la situation">
       <MeterList rows={rows.map((r) => ({ ...r, fraction: (r.value ?? 0) / 100, value: formatStat(r.value) }))} />
+    </Section>
+  );
+}
+
+/** « Gestion du temps »: what the clock of the synced games says (services/clock.py). */
+function TimeManagement({ stats }: { stats: ProfileStats }) {
+  const t = stats.time;
+  if (t.games === 0) return null;
+  const pct = (v: number | null) => (v === null ? '—' : `${Math.round(v)}\u202f%`);
+  return (
+    <Section label="Gestion du temps">
+      <RowList>
+        <ListRow wrapDetail title="Temps moyen par coup" detail={`${gamesCount(t.games)} avec la pendule · ${t.moves} coups`}
+          trailing={t.average_move_time === null ? '—' : formatDuration(t.average_move_time)} />
+        <ListRow wrapDetail title="Temps passé dans l'ouverture" detail="part du temps de base, en moyenne" trailing={pct(t.opening_share)} />
+        {t.trouble_moves > 0 && (
+          <ListRow wrapDetail title="Erreurs en zeitnot"
+            detail={`pour 100 coups joués en zeitnot, contre ${formatStat(t.normal_errors_per_100)} le reste du temps · ${pct(t.trouble_error_share)} de vos erreurs`}
+            trailing={formatStat(t.trouble_errors_per_100)} />
+        )}
+        {t.only_moves > 0 && (
+          <ListRow wrapDetail title="Coups uniques joués vite"
+            detail={t.fast_miss_rate !== null && t.slow_miss_rate !== null
+              ? `ratés ${pct(t.fast_miss_rate)} du temps, contre ${pct(t.slow_miss_rate)} en prenant votre temps`
+              : 'positions à un seul bon coup jouées en moins de la moitié de votre temps moyen'}
+            trailing={pct(t.only_moves_fast_share)} />
+        )}
+      </RowList>
     </Section>
   );
 }

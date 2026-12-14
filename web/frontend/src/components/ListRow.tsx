@@ -17,14 +17,18 @@ type Props = {
   current?: boolean;
   /** Extra control at the far right (e.g. « Analyser », delete). */
   action?: ReactNode;
+  /** Let a long detail wrap instead of cutting it (a sentence rather than a list of facts). */
+  wrapDetail?: boolean;
 };
 
-export function ListRow({ title, detail, trailing, onClick, label, current, action }: Props) {
+export function ListRow({ title, detail, trailing, onClick, label, current, action, wrapDetail }: Props) {
   const body = (
     <>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[15px] font-semibold">{title}</span>
-        {detail && <span className="truncate text-[13px]" style={{ color: 'var(--muted)' }}>{detail}</span>}
+        {detail && (
+          <span className={wrapDetail ? 'text-[13px] leading-snug' : 'truncate text-[13px]'} style={{ color: 'var(--muted)' }}>{detail}</span>
+        )}
       </span>
       {trailing !== undefined && <span className="tabular shrink-0 text-right text-[15px] font-semibold">{trailing}</span>}
     </>

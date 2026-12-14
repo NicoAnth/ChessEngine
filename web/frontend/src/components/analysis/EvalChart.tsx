@@ -1,13 +1,14 @@
 /**
  * « Évolution de la partie »: White's winning share move by move (light area above
  * the middle line = White better), the current move as an accent cursor, notable
- * moves as glyphs on the curve, then those moves as clickable « moments ».
- * Hovering shows a move's eval in the readout; clicking goes to that move.
+ * moves as glyphs on the curve, the time each move took as bars under the curve
+ * (when the PGN had clock times), then the notable moves as clickable « moments ».
+ * Hovering shows a move's eval (and time) in the readout; clicking goes to that move.
  */
 import { useId, useState } from 'react';
 import { NOTABLE_CLASSIFICATIONS } from '../../lib/classifications';
 import { monotoneCurvePath, type Point } from '../../lib/chartPath';
-import { moveLabel } from '../../lib/display';
+import { formatDuration, moveLabel } from '../../lib/display';
 import type { EvalPoint, MoveInsight } from '../../lib/types';
 import { formatScore, scoreToBarPercent } from '../../lib/utils';
 import ClassificationIcon from '../ClassificationIcon';
@@ -59,8 +60,13 @@ export function EvalChart({ insights, evalChart, currentPly, onSelectPly, height
   const describe = (ply: number) => {
     if (ply === 0) return 'Position initiale · 0.0';
     const move = insights[ply - 1];
-    return `${moveLabel(move)} · ${move.classification} · ${formatScore(evalChart[ply - 1].score)}`;
+    const time = typeof move.time_spent === 'number' ? ` · ${formatDuration(move.time_spent)}` : '';
+    return `${moveLabel(move)} · ${move.classification} · ${formatScore(evalChart[ply - 1].score)}${time}`;
   };
+
+  // Time per move (seconds), on a square-root scale so one long think does not flatten the rest.
+  const times = insights.slice(0, plies).map((m) => (typeof m.time_spent === 'number' ? m.time_spent : null));
+  const longest = Math.max(1, ...times.map((t) => t ?? 0));
 
   const shownPly = Math.min(currentPly, plies);
   const notable = insights
@@ -127,6 +133,21 @@ export function EvalChart({ insights, evalChart, currentPly, onSelectPly, height
           ))}
         </div>
       </div>
+
+      {times.some((t) => t !== null) && (
+        <div className="relative h-7" role="img" aria-label="Temps passé sur chaque coup" title="Temps passé sur chaque coup">
+          {times.map((t, i) => t !== null && (
+            <span key={i} aria-hidden="true" className="absolute bottom-0 rounded-sm"
+              style={{
+                left: pct(x(i + 1) - zoneWidth * 0.35),
+                width: pct(zoneWidth * 0.7),
+                height: `${Math.max(6, 100 * Math.sqrt(t / longest))}%`,
+                background: i + 1 === (hoveredPly ?? shownPly) ? 'var(--accent)' : 'var(--muted)',
+                opacity: i + 1 === (hoveredPly ?? shownPly) ? 1 : 0.45,
+              }} />
+          ))}
+        </div>
+      )}
 
       <div aria-hidden="true" className="tabular relative h-3.5 text-[11px]" style={{ color: 'var(--muted)' }}>
         {tickMoves(Math.ceil(plies / 2)).map((move) => (
