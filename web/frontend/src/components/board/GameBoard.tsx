@@ -6,6 +6,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { Chess } from 'chess.js';
 import { Chessboard } from 'react-chessboard';
+import { useIsShown } from '../../hooks/useIsShown';
 import type { MoveInsight } from '../../lib/types';
 import { BoardOverlay } from './BoardOverlay';
 import { PromotionPicker, type PromotionPiece } from './PromotionPicker';
@@ -52,11 +53,15 @@ export function GameBoard({ fen, orientation, insight, isReviewMode, needsPromot
   // A pawn dropped on the last rank waits here until the piece is chosen.
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string; color: 'w' | 'b' } | null>(null);
   const styles = useMemo(() => squareStyles(fen, insight), [fen, insight]);
+  // A game loaded while « Analyse » is hidden must not be animated (see useIsShown).
+  const [boardRef, shown] = useIsShown<HTMLDivElement>();
 
   return (
-    <div className="relative min-w-0 flex-1" style={{ borderRadius: 14, boxShadow: 'var(--board-shadow)' }}>
+    <div ref={boardRef} className="relative min-w-0 flex-1" style={{ borderRadius: 14, boxShadow: 'var(--board-shadow)' }}>
       <Chessboard
         options={{
+          id: 'analysis', // unique on the page: react-chessboard finds its squares by DOM id
+          showAnimations: shown,
           position: fen,
           boardOrientation: orientation,
           pieces: caissaPieces,
