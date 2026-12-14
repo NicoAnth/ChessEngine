@@ -16,6 +16,7 @@ const EMPTY_INSIGHTS: GameInsights = {
   headers: {},
   eval_chart: [],
   difficulty: null,
+  key_moments: { all: [], white: [], black: [] },
 };
 
 /** PGN headers → the banner's GameInfo (null when there is nothing to show). */
@@ -244,6 +245,23 @@ export function useChessGame({ profileUsername, onProfileDataChanged }: Options)
     }
   }, [review, game, withSession, fetchInsights, fetchAnalysis]);
 
+  /** Reopen a profile game from its stored moves (instant, no analysis), at `ply`. */
+  const openStoredGame = useCallback(async (username: string, sourceKey: string, ply?: number): Promise<boolean> => {
+    try {
+      setIsBusy(true);
+      const { session_id: sid } = await api.openStoredGame(username, sourceKey);
+      await loadSession(sid);
+      if (ply !== undefined) review.showPly(ply);
+      return true;
+    } catch (e) {
+      console.error('Opening a stored game failed', e);
+      setAnalysisError("Impossible de rouvrir cette partie : ses coups ne sont pas enregistrés.");
+      return false;
+    } finally {
+      setIsBusy(false);
+    }
+  }, [loadSession, review]);
+
   const imports = useImport({
     sessionId,
     profileUsername,
@@ -313,6 +331,10 @@ export function useChessGame({ profileUsername, onProfileDataChanged }: Options)
     blackStats: insights.black_stats,
     evalChart: insights.eval_chart,
     difficulty: insights.difficulty,
+    keyMoments: insights.key_moments,
+    whiteTime: insights.white_time ?? null,
+    blackTime: insights.black_time ?? null,
+    initialFen: insights.initial_fen,
     gameInfo,
     // Review navigation
     currentPly: review.currentPly,
@@ -325,6 +347,7 @@ export function useChessGame({ profileUsername, onProfileDataChanged }: Options)
     ...imports,
     // Actions
     startNewGame,
+    openStoredGame,
     makeMove,
     needsPromotionChoice,
     playComputerMove,

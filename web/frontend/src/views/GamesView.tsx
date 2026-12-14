@@ -2,7 +2,8 @@
  * « Parties » tab: every list of games in one place.
  *   - the games of the last multi-game PGN import (each opens in « Analyse »);
  *   - the active profile's recent Chess.com / Lichess games, to analyse one;
- *   - the profile's import history (read-only: the backend keeps stats, not the moves).
+ *   - the profile's history: a game whose moves are stored reopens at once in
+ *     « Analyse » (no new analysis); the others fill in at the next sync.
  */
 import { useState } from 'react';
 import type { ChessGame } from '../hooks/useChessGame';
@@ -18,6 +19,8 @@ type Props = {
   /** Switch to « Analyse » (after a game was opened or imported). */
   onShowAnalysis: () => void;
   onShowProfile: () => void;
+  /** Reopen a profile game from its stored moves (by source_key). */
+  onOpenStoredGame: (sourceKey: string) => void;
 };
 
 type Platform = 'chesscom' | 'lichess';
@@ -27,7 +30,7 @@ const COLOR_WORD: Record<string, string> = { white: 'avec les Blancs', black: 'a
 
 const accuracy = (v?: number | null) => (typeof v === 'number' ? v.toFixed(1) : '—');
 
-export function GamesView({ game, profiles, onShowAnalysis, onShowProfile }: Props) {
+export function GamesView({ game, profiles, onShowAnalysis, onShowProfile, onOpenStoredGame }: Props) {
   const batch = game.batchResults ?? [];
   const details = profiles.activeProfileDetails;
   const history = details?.history ?? [];
@@ -101,6 +104,10 @@ export function GamesView({ game, profiles, onShowAnalysis, onShowProfile }: Pro
           {history.length === 0 ? (
             <EmptyText>Aucune partie importée avec ce profil pour l'instant.</EmptyText>
           ) : (
+            <>
+            <p className="m-0 text-[13px]" style={{ color: 'var(--muted)' }}>
+              Les parties analysées coup par coup se rouvrent d'un clic, sans nouvelle analyse ; les autres se complètent à la prochaine synchronisation.
+            </p>
             <RowList>
               {history.map((h) => (
                 <ListRow
@@ -109,9 +116,12 @@ export function GamesView({ game, profiles, onShowAnalysis, onShowProfile }: Pro
                   detail={[h.user_result && RESULT_WORD[h.user_result], formatPgnDate(h.date), h.time_control, h.opening_name]
                     .filter(Boolean).join(' · ')}
                   trailing={accuracy(h.user_accuracy)}
+                  onClick={h.has_moves && h.source_key ? () => onOpenStoredGame(h.source_key!) : undefined}
+                  label={h.has_moves ? `Revoir ${h.white ?? '?'} contre ${h.black ?? '?'}` : undefined}
                 />
               ))}
             </RowList>
+            </>
           )}
         </Section>
       )}

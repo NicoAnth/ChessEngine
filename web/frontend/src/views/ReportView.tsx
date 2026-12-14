@@ -1,19 +1,26 @@
 /**
- * « Rapport » tab: the whole game at a glance — eval chart, accuracy of each side,
- * the detailed indicators and the move classification counts side by side, and
- * the game's difficulty. Clicking the chart opens that move in « Analyse ».
+ * « Rapport » tab: the game's key moments first, each one to solve on the board
+ * (components/report/KeyMoments), then the whole game at a glance — eval chart,
+ * accuracy of each side, the detailed indicators, the move classification counts
+ * side by side, the clock when the PGN had one, and the game's difficulty.
+ * Clicking the chart opens that move in « Analyse ».
  */
 import type { ChessGame } from '../hooks/useChessGame';
 import { CLASSIFICATION_ORDER } from '../lib/classifications';
-import { accuracySummary, formatAccuracy, gameMetaLine, playerName, playerWithSide, type Side } from '../lib/display';
-import type { SideStats } from '../lib/types';
+import {
+  accuracySummary, formatAccuracy, formatClock, formatDuration, gameMetaLine, playerName, playerWithSide, type Side,
+} from '../lib/display';
+import type { SideStats, TimeSummary } from '../lib/types';
 import ClassificationIcon from '../components/ClassificationIcon';
 import { EvalChart } from '../components/analysis/EvalChart';
 import { EmptyText, Page, Section, Zone } from '../components/Page';
 import { ComparisonTable, type ComparisonRow } from '../components/report/ComparisonTable';
+import { KeyMoments } from '../components/report/KeyMoments';
 
 type Props = {
   game: ChessGame;
+  /** Names of the active profile (lower case): its moves come first in the key moments. */
+  ownerNames: string[];
   /** Show this ply in the « Analyse » tab. */
   onOpenPly: (ply: number) => void;
   onBackToAnalysis: () => void;
@@ -42,7 +49,24 @@ function difficultyWord(value: number): string {
 
 const oneDecimal = (v: number) => String(Math.round(v * 10) / 10);
 
-export function ReportView({ game, onOpenPly, onBackToAnalysis }: Props) {
+/** The clock of each side (services/clock.py), one measure per row. */
+const CLOCK_ROWS: { key: string; label: string; hint: string; value: (t: TimeSummary) => string }[] = [
+  { key: 'average', label: 'Temps moyen par coup', hint: 'Lu dans les temps de pendule du PGN.', value: (t) => formatDuration(t.average) },
+  { key: 'opening', label: "Temps dans l'ouverture", hint: 'Part du temps de base passée dans la phase d’ouverture.', value: (t) => `${Math.round((100 * t.opening) / t.base)} %` },
+  { key: 'trouble', label: 'Coups en zeitnot', hint: 'Joués avec moins de 10 % du temps de base (10 s au moins).', value: (t) => String(t.trouble_moves) },
+  { key: 'trouble-errors', label: 'Erreurs en zeitnot', hint: 'Erreurs et grosses erreurs commises en zeitnot, sur toutes celles de la partie.', value: (t) => `${t.trouble_errors} / ${t.errors}` },
+  { key: 'fast', label: 'Coups uniques joués vite', hint: 'Positions à un seul bon coup jouées en moins de la moitié du temps moyen.', value: (t) => `${t.only_moves_fast} / ${t.only_moves}` },
+  { key: 'final', label: 'Pendule au dernier coup', hint: 'Temps restant après le dernier coup du camp.', value: (t) => (typeof t.final_clock === 'number' ? formatClock(t.final_clock) : '—') },
+];
+
+/** The side the profile owner played, from the players' names (null when neither is them). */
+function ownerSideOf(white: string | undefined, black: string | undefined, names: string[]): Side | null {
+  if (white && names.includes(white.trim().toLowerCase())) return 'White';
+  if (black && names.includes(black.trim().toLowerCase())) return 'Black';
+  return null;
+}
+
+export function ReportView({ game, ownerNames, onOpenPly, onBackToAnalysis }: Props) {
   const info = game.gameInfo;
   const white = playerName(info, 'White');
   const black = playerName(info, 'Black');
@@ -71,6 +95,13 @@ export function ReportView({ game, onOpenPly, onBackToAnalysis }: Props) {
       white: oneDecimal(difficulty.white), black: oneDecimal(difficulty.black),
     });
   }
+  const clockRows: ComparisonRow[] = game.whiteTime || game.blackTime
+    ? CLOCK_ROWS.map((r) => ({
+      key: r.key, label: r.label, hint: r.hint,
+      white: game.whiteTime ? r.value(game.whiteTime) : '—',
+      black: game.blackTime ? r.value(game.blackTime) : '—',
+    }))
+    : [];
   const classificationRows: ComparisonRow[] = CLASSIFICATION_ORDER.map((c) => ({
     key: c,
     label: c,
@@ -81,6 +112,14 @@ export function ReportView({ game, onOpenPly, onBackToAnalysis }: Props) {
 
   return (
     <Page eyebrow={gameMetaLine(info) || 'Partie libre'} title={title} subtitle={opening}>
+      <KeyMoments
+        initialFen={game.initialFen}
+        moves={game.moveInsights}
+        moments={game.keyMoments}
+        ownerSide={ownerSideOf(info?.white, info?.black, ownerNames)}
+        onOpenPly={onOpenPly}
+      />
+
       <EvalChart
         insights={game.moveInsights}
         evalChart={game.evalChart}
@@ -121,6 +160,11 @@ export function ReportView({ game, onOpenPly, onBackToAnalysis }: Props) {
         <Section label="Classification des coups">
           <ComparisonTable whiteName={white} blackName={black} rows={classificationRows} />
         </Section>
+        {clockRows.length > 0 && (
+          <Section label="Pendule">
+            <ComparisonTable whiteName={white} blackName={black} rows={clockRows} />
+          </Section>
+        )}
       </div>
     </Page>
   );

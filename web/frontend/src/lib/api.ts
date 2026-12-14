@@ -7,13 +7,18 @@ import type {
   EngineStatusResult,
   ExternalGame,
   GameInsights,
+  MoveInsight,
   MoveResult,
   NewGameResult,
   PositionEval,
   ProfileDetails,
   ProfileStats,
   ProfileSummary,
+  ReviewRating,
+  ReviewResult,
   StatsFilters,
+  TrainingSession,
+  TrainingSummary,
   UndoResult,
 } from './types';
 
@@ -117,11 +122,11 @@ export type BatchEvent =
 export type SyncEvent =
   | { type: 'fetching' }
   | { type: 'warning'; message: string }
-  | { type: 'sync_start'; total: number; chesscom: number; lichess: number }
+  | { type: 'sync_start'; total: number; chesscom: number; lichess: number; refresh: number }
   | { type: 'sync_progress'; game_current: number; game_total: number; label: string; source: 'chesscom' | 'lichess'; time_control?: string; move_current: number; move_total: number }
-  | { type: 'game_done'; game_current: number; game_total: number; label: string; source: 'chesscom' | 'lichess'; stored: boolean; accuracy?: number | null; result?: string }
+  | { type: 'game_done'; game_current: number; game_total: number; label: string; source: 'chesscom' | 'lichess'; stored: boolean; refreshed: boolean; accuracy?: number | null; result?: string }
   | { type: 'game_error'; game_current: number; game_total: number; label: string; message: string }
-  | { type: 'done'; added: number; failed: number; total: number; cancelled: boolean };
+  | { type: 'done'; added: number; refreshed: number; failed: number; total: number; cancelled: boolean };
 
 // ── Endpoints ──
 
@@ -166,4 +171,14 @@ export const api = {
   syncProfileStream: (username: string, limit: number, onEvent: (e: SyncEvent) => void, signal?: AbortSignal) =>
     streamEvents<SyncEvent>(`/profiles/${enc(username)}/sync/stream`, { limit }, onEvent, signal),
   cancelSync: (username: string) => request<{ cancelled: boolean }>('DELETE', `/profiles/${enc(username)}/sync`),
+  /** New session holding a profile game rebuilt from its stored moves (no analysis). */
+  openStoredGame: (username: string, sourceKey: string) =>
+    request<{ session_id: string }>('POST', `/profiles/${enc(username)}/games/open`, { source_key: sourceKey }),
+
+  /** A move tried in a position, judged like a game move (Rapport moments, Entraînement). */
+  attempt: (fen: string, uci: string) => request<MoveInsight>('POST', '/position/attempt', { fen, uci }),
+  trainingSummary: (username: string) => request<TrainingSummary>('GET', `/profiles/${enc(username)}/training`),
+  trainingSession: (username: string) => request<TrainingSession>('GET', `/profiles/${enc(username)}/training/session`),
+  reviewCard: (username: string, sourceKey: string, ply: number, rating: ReviewRating) =>
+    request<ReviewResult>('POST', `/profiles/${enc(username)}/training/review`, { source_key: sourceKey, ply, rating }),
 };

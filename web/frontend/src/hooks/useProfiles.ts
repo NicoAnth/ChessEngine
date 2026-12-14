@@ -78,9 +78,10 @@ export function useProfiles() {
     syncRun.current = { username, controller };
     const warnings: string[] = [];
     let added = 0;
-    let outcome: SyncOutcome = { added: 0, failed: 0, total: 0, cancelled: false, warnings };
+    let refreshed = 0;
+    let outcome: SyncOutcome = { added: 0, refreshed: 0, failed: 0, total: 0, cancelled: false, warnings };
     setSyncOutcome(null);
-    setSyncProgress({ phase: 'fetching', gameCurrent: 0, gameTotal: 0, label: '', source: null, moveCurrent: 0, moveTotal: 0, added: 0 });
+    setSyncProgress({ phase: 'fetching', gameCurrent: 0, gameTotal: 0, label: '', source: null, moveCurrent: 0, moveTotal: 0, added: 0, refreshed: 0 });
     try {
       await api.syncProfileStream(username, limit, (e) => {
         if (e.type === 'warning') warnings.push(e.message);
@@ -88,20 +89,21 @@ export function useProfiles() {
         else if (e.type === 'sync_progress') {
           setSyncProgress({
             phase: 'analysing', gameCurrent: e.game_current, gameTotal: e.game_total, label: e.label,
-            source: e.source, moveCurrent: e.move_current, moveTotal: e.move_total, added,
+            source: e.source, moveCurrent: e.move_current, moveTotal: e.move_total, added, refreshed,
           });
         } else if (e.type === 'game_done' && e.stored) {
-          added += 1;
-          setSyncProgress((p) => p && { ...p, added });
+          if (e.refreshed) refreshed += 1;
+          else added += 1;
+          setSyncProgress((p) => p && { ...p, added, refreshed });
           if (activeName.current === username) void fetchProfileDetails(username);
         } else if (e.type === 'done') outcome = { ...e, warnings };
       }, controller.signal);
     } catch (e) {
-      if (controller.signal.aborted) outcome = { added, failed: 0, total: 0, cancelled: true, warnings };
+      if (controller.signal.aborted) outcome = { added, refreshed, failed: 0, total: 0, cancelled: true, warnings };
       else {
         console.error('Profile sync failed', e);
         outcome = {
-          added, failed: 0, total: 0, cancelled: false, warnings,
+          added, refreshed, failed: 0, total: 0, cancelled: false, warnings,
           error: e instanceof ApiError && e.status === 503 ? e.message : 'La synchronisation a échoué. Réessayez dans un instant.',
         };
       }

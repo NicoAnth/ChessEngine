@@ -9,7 +9,7 @@ import {
   NOTABLE_CLASSIFICATIONS,
   countLabel,
 } from './classifications';
-import type { GameInfo, LastOpeningInfo, MoveInsight, SideStats } from './types';
+import type { GameInfo, LastOpeningInfo, MoveInsight, SideStats, TrainingCard } from './types';
 import { MINUS, formatScore, parseEval } from './utils';
 
 export type Side = 'White' | 'Black';
@@ -240,4 +240,71 @@ export function formatScorePct(score: number | null): string {
 /** « 12 parties · 7 V · 1 N · 4 D ». */
 export function recordLine(g: { games: number; wins: number; draws: number; losses: number }): string {
   return `${gamesCount(g.games)} · ${g.wins} V · ${g.draws} N · ${g.losses} D`;
+}
+
+// ── Clock ──
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Time a move took: « 0.4 s », « 12 s », « 1 min 05 ». */
+export function formatDuration(seconds: number): string {
+  if (seconds < 10) return `${seconds.toFixed(1)}\u202fs`;
+  if (seconds < 60) return `${Math.round(seconds)}\u202fs`;
+  const rounded = Math.round(seconds);
+  return `${Math.floor(rounded / 60)}\u202fmin\u202f${pad2(rounded % 60)}`;
+}
+
+/** A clock reading: « 2:31 », « 1:05:00 ». */
+export function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  return h ? `${h}:${pad2(m)}:${pad2(total % 60)}` : `${m}:${pad2(total % 60)}`;
+}
+
+/** « Joué en 12 s · 2:31 à la pendule », '' without clock data. */
+export function moveTimeLine(insight: MoveInsight): string {
+  const parts = [];
+  if (typeof insight.time_spent === 'number') parts.push(`Joué en ${formatDuration(insight.time_spent)}`);
+  if (typeof insight.clock === 'number') parts.push(`${formatClock(insight.clock)} à la pendule`);
+  return parts.join(' · ');
+}
+
+// ── Key moments and training ──
+
+/** Winning chances in %: « 74 % ». */
+export function formatChance(value: number): string {
+  return `${Math.round(value)}\u202f%`;
+}
+
+/** « Blancs » / « Noirs » as the subject of a sentence about chances. */
+export function chancesSentence(side: Side, before: number, after: number): string {
+  return `Les chances des ${SIDE_NAME[side]} passent de ${formatChance(before)} à ${formatChance(after)}.`;
+}
+
+/** An engine line with its move numbers, from the position `fen`: « 18. Bxe6 Rxe6 19. Qd5 ». */
+export function numberedLine(fen: string, san: string[]): string {
+  const [, turn, , , , fullmove] = fen.split(' ');
+  let number = Number(fullmove) || 1;
+  let white = turn !== 'b';
+  return san.map((move, i) => {
+    const prefix = white ? `${number}. ` : i === 0 ? `${number}… ` : '';
+    if (!white) number += 1;
+    white = !white;
+    return `${prefix}${move}`;
+  }).join(' ');
+}
+
+export const CARD_KIND: Record<TrainingCard['kind'], string> = {
+  blunder: 'Grosse erreur',
+  mistake: 'Erreur',
+  missed: 'Occasion manquée',
+};
+
+/** « dans 3 jours », « demain », « dans 2 mois ». */
+export function formatInterval(days: number): string {
+  if (days < 1.5) return 'demain';
+  if (days < 45) return `dans ${Math.round(days)} jours`;
+  const months = Math.round(days / 30);
+  return months < 12 ? `dans ${months} mois` : `dans ${Math.round(days / 365)} an${days >= 730 ? 's' : ''}`;
 }

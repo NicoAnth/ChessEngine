@@ -27,7 +27,8 @@ export function useReviewNavigation(initialFen: string, moveInsights: MoveInsigh
 
   const timelineFens = useMemo(() => buildTimeline(initialFen, moveInsights), [initialFen, moveInsights]);
   const maxPly = timelineFens.length - 1;
-  const clampedReviewPly = reviewPly === null ? null : Math.min(reviewPly, maxPly);
+  // The last ply is the live position: reviewing it is the same as not reviewing.
+  const clampedReviewPly = reviewPly === null || reviewPly >= maxPly ? null : reviewPly;
   const currentPly = clampedReviewPly ?? maxPly;
 
   const goToPly = useCallback((ply: number) => {
@@ -44,6 +45,8 @@ export function useReviewNavigation(initialFen: string, moveInsights: MoveInsigh
   }, [currentPly, maxPly, goToPly]);
 
   const exitReview = useCallback(() => setReviewPly(null), []);
+  /** Show a ply of a game that is still loading (not clamped to the current one). */
+  const showPly = useCallback((ply: number) => setReviewPly(Math.max(0, ply)), []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -72,5 +75,6 @@ export function useReviewNavigation(initialFen: string, moveInsights: MoveInsigh
     goToPreviousMove,
     goToNextMove,
     exitReview,
+    showPly,
   };
 }

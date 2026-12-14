@@ -6,6 +6,13 @@ export type OpeningInfo = {
   name?: string;
 };
 
+/** An engine line (8 plies at most) and its score in pawns, MOVER's point of view. */
+export type EngineLine = {
+  uci: string[];
+  san: string[];
+  score: number;
+};
+
 /** One analysed move (services/analysis.py build_insight). Scores are in pawns from
  *  the MOVER's point of view. A degraded insight (no engine) only has the first
  *  fields + classification 'Inconnu'. */
@@ -27,7 +34,46 @@ export type MoveInsight = {
   top_moves_eval_drop?: number;
   is_capture?: boolean;
   is_critical?: boolean;
+  /** The engine's top lines in the position before the move. */
+  lines?: EngineLine[] | null;
+  /** The engine's best line after the move: the punishment of an error. */
+  refutation?: EngineLine | null;
+  /** Mover's clock after the move and the time it took, in seconds (PGN [%clk]). */
+  clock?: number | null;
+  time_spent?: number | null;
 };
+
+/** One side's time management in one game (services/clock.py), in seconds. */
+export type TimeSummary = {
+  base: number;
+  increment: number;
+  moves: number;
+  total: number;
+  average: number;
+  opening: number;
+  trouble_moves: number;
+  trouble_errors: number;
+  errors: number;
+  only_moves: number;
+  only_moves_fast: number;
+  only_moves_missed: number;
+  only_moves_fast_missed: number;
+  final_clock?: number | null;
+};
+
+/** A turning point of the game (services/key_moments.py), chances in %. */
+export type KeyMoment = {
+  /** 1-based: the move is moves[ply - 1]. */
+  ply: number;
+  side: 'White' | 'Black';
+  win_before: number;
+  win_after: number;
+  loss: number;
+  /** The move missed the chance to punish an opponent's error. */
+  missed: boolean;
+};
+
+export type KeyMoments = { all: KeyMoment[]; white: KeyMoment[]; black: KeyMoment[] };
 
 /** Eval of a position: White-POV pawns as a string (mates: see lib/utils.ts parseEval). */
 export type PositionEval = {
@@ -71,6 +117,9 @@ export type GameInsights = {
   headers: Record<string, string>;
   eval_chart: EvalPoint[];
   difficulty: DifficultyInfo | null;
+  key_moments: KeyMoments;
+  white_time?: TimeSummary | null;
+  black_time?: TimeSummary | null;
 };
 
 export type EngineStatusResult = {
@@ -186,6 +235,10 @@ export type ProfileHistoryItem = {
   opponent_elo?: string | null;
   user_precision?: number;
   user_best_move_percentage?: number;
+  /** source_key: the game's identity across imports. */
+  source_key?: string | null;
+  /** Every move is stored: the game reopens at once (POST /profiles/{u}/games/open). */
+  has_moves?: boolean;
 };
 
 export type ExternalGame = {
@@ -219,11 +272,14 @@ export type SyncProgress = {
   moveCurrent: number;
   moveTotal: number;
   added: number;
+  /** Games already in the profile, analysed again for their moves. */
+  refreshed: number;
 };
 
 /** How the last sync ended, shown until the next one starts. */
 export type SyncOutcome = {
   added: number;
+  refreshed: number;
   failed: number;
   total: number;
   cancelled: boolean;
@@ -330,6 +386,7 @@ export type ProfileStats = {
   openings_white: GroupStat[];
   openings_black: GroupStat[];
   opponents: { average_elo: number | null; average_gap: number | null; groups: GroupStat[] };
+  time: TimeStats;
   streaks: {
     current: { kind: GameResult | null; length: number };
     best_win_streak: number;
@@ -339,6 +396,66 @@ export type ProfileStats = {
     } | null;
   };
 };
+
+/** The owner's time management over the games with clock data (services/clock.py). */
+export type TimeStats = {
+  games: number;
+  moves: number;
+  average_move_time: number | null;
+  /** % of the base time spent in the opening. */
+  opening_share: number | null;
+  trouble_games: number;
+  trouble_moves: number;
+  trouble_errors_per_100: number | null;
+  normal_errors_per_100: number | null;
+  /** % of the errors made in time trouble. */
+  trouble_error_share: number | null;
+  only_moves: number;
+  only_moves_fast_share: number | null;
+  fast_miss_rate: number | null;
+  slow_miss_rate: number | null;
+};
+
+// ── Training (services/training.py) ──
+
+export type TrainingSummary = {
+  total: number;
+  due: number;
+  new: number;
+  new_today: number;
+  learning: number;
+  retired: number;
+  next_due?: string | null;
+};
+
+export type TrainingCard = {
+  source_key: string;
+  ply: number;
+  kind: 'blunder' | 'mistake' | 'missed';
+  /** Position before the move to find. */
+  fen: string;
+  side: 'White' | 'Black';
+  phase: 'opening' | 'middlegame' | 'endgame';
+  /** The move played in the game. */
+  move: MoveInsight;
+  previous_uci?: string | null;
+  win_before: number;
+  win_after: number;
+  opponent?: string | null;
+  played_at?: string | null;
+  time_control?: string | null;
+  opening?: string | null;
+  is_new: boolean;
+  reviews: number;
+  due?: string | null;
+};
+
+export type TrainingSession = { cards: TrainingCard[]; summary: TrainingSummary };
+
+/** How an exercise went, which decides the spaced-repetition rating. */
+export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
+
+export type ReviewResult = { due: string | null; interval_days: number; retired: boolean; summary: TrainingSummary };
 
 /** Progress of a single-game import (SSE `progress` events of /game/import/stream). */
 export type AnalysisProgress = {

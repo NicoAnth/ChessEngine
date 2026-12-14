@@ -11,8 +11,9 @@ const plural = (n: number, words: string) => `${n} ${n > 1 ? words.split(' ').ma
 
 /**
  * « Synchronisation »: analyses the linked accounts' games that the profile does not
- * have yet, newest first, `limit` per run. The progress stays inline (the rest of
- * the app remains usable) and the stats fill in after each analysed game.
+ * have yet, or has without their moves (stored before the move-by-move analysis),
+ * newest first, `limit` per run. The progress stays inline (the rest of the app
+ * remains usable) and the stats fill in after each analysed game.
  */
 export function ProfileSync({ details, profiles }: { details: ProfileDetails; profiles: Profiles }) {
   const [limit, setLimit] = useState(50);
@@ -66,14 +67,17 @@ function ProgressLine({ progress, accounts }: { progress: SyncProgress; accounts
       <span className="tabular text-[13px]" style={{ color: 'var(--muted)' }}>
         {progress.phase === 'fetching'
           ? 'Préparation…'
-          : `${percent} % · ${plural(progress.added, 'partie ajoutée')}, les statistiques se mettent à jour au fil de l'analyse`}
+          : `${percent} % · ${[plural(progress.added, 'partie ajoutée'), progress.refreshed ? plural(progress.refreshed, 'partie complétée') : '']
+            .filter(Boolean).join(', ')}, les statistiques se mettent à jour au fil de l'analyse`}
       </span>
     </div>
   );
 }
 
 function outcomeText(outcome: SyncOutcome): string {
-  const added = plural(outcome.added, 'nouvelle partie analysée');
+  const done = [plural(outcome.added, 'nouvelle partie analysée')];
+  if (outcome.refreshed) done.push(`${plural(outcome.refreshed, 'partie')} du profil complétée${outcome.refreshed > 1 ? 's' : ''} coup par coup`);
+  const added = done.join(', ');
   const failed = outcome.failed
     ? ` ${plural(outcome.failed, 'partie')} n'${outcome.failed > 1 ? 'ont' : 'a'} pas pu être ${outcome.failed > 1 ? 'analysées' : 'analysée'}.`
     : '';
@@ -94,8 +98,9 @@ function IdleLine({ outcome, lastSyncedAt, accounts }: { outcome: SyncOutcome | 
       {outcome?.warnings.map((w) => <p key={w} className="m-0 text-[15px]" style={{ color: 'var(--danger)' }}>{w}</p>)}
       <p className="m-0 max-w-xl text-[13px] leading-relaxed" style={{ color: 'var(--muted)' }}>
         {last ? `Dernière synchronisation le ${last}. ` : ''}
-        Analyse vos parties {accounts} les plus récentes qui ne sont pas encore dans le profil,
-        environ 7 secondes chacune. Relancez pour remonter plus loin dans l'historique.
+        Analyse vos parties {accounts} les plus récentes qui ne sont pas encore dans le profil, ou pas encore
+        analysées coup par coup avec la pendule, environ 7 secondes chacune. Relancez pour remonter plus loin dans
+        l'historique.
       </p>
     </div>
   );

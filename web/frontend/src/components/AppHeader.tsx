@@ -1,5 +1,5 @@
 /**
- * Top of every page: logo and wordmark, the four tabs, the engine status as plain
+ * Top of every page: logo and wordmark, the five tabs, the engine status as plain
  * text (no pill, no blinking dot), the theme switch, « Nouvelle partie » and the one
  * filled button, « Importer un PGN ».
  */
@@ -9,11 +9,12 @@ import { useTheme } from '../hooks/useTheme';
 import { CaissaLogo } from './CaissaLogo';
 import type { EngineStatus } from '../lib/types';
 
-export type Tab = 'analysis' | 'report' | 'games' | 'profile';
+export type Tab = 'analysis' | 'report' | 'training' | 'games' | 'profile';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'analysis', label: 'Analyse' },
   { id: 'report', label: 'Rapport' },
+  { id: 'training', label: 'Entraînement' },
   { id: 'games', label: 'Parties' },
   { id: 'profile', label: 'Profil' },
 ];

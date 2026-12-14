@@ -86,3 +86,10 @@ export function countLabel(classification: Classification, count: number): strin
   const noun = nouns ? nouns[count > 1 ? 1 : 0] : classification.toLowerCase();
   return `${count} ${noun}`;
 }
+
+/** An attempt with one of these labels solves a « find the move » exercise. */
+export const SOLVED_CLASSIFICATIONS: Classification[] = [
+  Classification.SUPER,
+  Classification.BEST,
+  Classification.EXCELLENT,
+];

@@ -33,7 +33,7 @@ export function BoardOverlay({ orientation, insight }: Props) {
   );
 }
 
-function BestMoveArrow({ from, to, orientation }: { from: string; to: string; orientation: Orientation }) {
+export function BestMoveArrow({ from, to, orientation }: { from: string; to: string; orientation: Orientation }) {
   const a = squareCenter(from, orientation);
   const b = squareCenter(to, orientation);
   if (!a || !b) return null;
