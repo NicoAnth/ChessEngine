@@ -205,18 +205,30 @@ class LinkLichessRequest(BaseModel):
 
 
 class ExternalGame(BaseModel):
+    """A finished game of a linked account (services/chesscom.py, services/lichess.py)."""
     uuid: str
     source: str  # 'chesscom' | 'lichess'
+    # Same identity as the stored game once analysed (services/online.url_key).
+    source_key: Optional[str] = None
     url: Optional[str] = None
     pgn: Optional[str] = None
     time_control: Optional[str] = None
+    time_class: Optional[str] = None  # bullet, blitz, rapid, daily / correspondence…
     end_time: int
     rated: bool
     fen: Optional[str] = None
     user_color: str
     user_result: str
+    user_rating: Optional[int] = None
     opponent_username: str
     opponent_rating: Optional[int] = None
+    analysed: bool = False  # already stored in the profile
+
+
+class SyncRequest(BaseModel):
+    """Sync a profile: analyse up to `limit` games of its linked accounts that it
+    does not have yet, newest first (services/profile_sync.py)."""
+    limit: int = Field(default=50, ge=1, le=200)
 
 
 
@@ -250,6 +262,15 @@ class GameRecord(BaseModel):
     user_best_move_percentage: Optional[float] = None
     user_total_moves: Optional[int] = None
     difficulty: Optional[Dict[str, Any]] = None
+    # Since the profile sync: when it was played (ISO-8601, from the PGN headers),
+    # both sides' full stats (the owner's side is decided at read time from the
+    # profile's linked accounts), per-phase stats and the PGN, for later analyses.
+    played_at: Optional[str] = None
+    white_stats: Optional[Dict[str, Any]] = None
+    black_stats: Optional[Dict[str, Any]] = None
+    white_phases: Optional[Dict[str, Any]] = None
+    black_phases: Optional[Dict[str, Any]] = None
+    pgn: Optional[str] = None
 
 
 class StoredProfile(BaseModel):
@@ -261,4 +282,5 @@ class StoredProfile(BaseModel):
     updated_at: Optional[str] = None
     chesscom_username: Optional[str] = None
     lichess_username: Optional[str] = None
+    last_synced_at: Optional[str] = None
     games: List[GameRecord] = Field(default_factory=list)
