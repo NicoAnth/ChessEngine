@@ -39,7 +39,10 @@ Pièges d'environnement :
 | Difficulté de partie (1-10) | `web/backend/services/difficulty.py` |
 | Fin d'un import (session, stats, profil) | `web/backend/services/importer.py` (`finalize_import`) |
 | Routes de partie / import / lot | `web/backend/routers/game.py` |
-| Routes de profils, comptes Chess.com / Lichess | `web/backend/routers/profiles.py`, `services/chesscom.py`, `services/lichess.py` |
+| Routes de profils, comptes Chess.com / Lichess | `web/backend/routers/profiles.py`, `services/chesscom.py`, `services/lichess.py` (parties récentes, plus récente d'abord) |
+| Synchro d'un profil avec ses comptes liés | `web/backend/services/profile_sync.py` (collecte, analyse, arrêt) ; UI `components/profile/ProfileSync.tsx` + `useProfiles.syncProfile` |
+| Identité d'une partie (dédoublonnage) | `web/backend/services/online.py` `url_key` (lit les en-têtes PGN [Link] / [Site]), utilisé par `profile_manager.game_key` |
+| Camp du joueur dans une partie stockée | `profile_manager.user_view` (nom du profil + comptes liés, décidé à la lecture) |
 | Contrat API (requêtes, réponses) | `web/backend/schemas.py` **et** son miroir `web/frontend/src/lib/types.ts` |
 | Tout appel HTTP du frontend, lecture SSE | `web/frontend/src/lib/api.ts` (seul endroit) |
 | Encodage des évals / affichage des mats | `services/analysis.py` `position_eval` + `web/frontend/src/lib/utils.ts` `parseEval` / `formatScore` |
@@ -60,6 +63,7 @@ Pièges d'environnement :
 - **Coup en direct** : `POST /api/game/move` → `compute_move_insight` analyse la position avant et après avec le cache FEN de la session (une seule recherche Stockfish neuve par coup) → la réponse contient l'éval de la nouvelle position → l'UI recharge `GET /api/game/{id}/insights`. `POST /api/game/undo` reprend le coup côté serveur.
 - **Import d'une partie** : `POST /api/game/import/stream` (SSE). Phase 1 : rejeu séquentiel qui fige l'ouverture de chaque coup. Phase 2 : analyse parallèle des positions uniques sur le pool. Phase 3 : reconstruction ordonnée, puis `finalize_import`. Les analyses amorcent le cache de la session.
 - **Lot** : `POST /api/game/batch/import/stream` ; chaque partie devient une session normale, rouverte par l'UI via ses insights.
+- **Synchro d'un profil** : `POST /api/profiles/{u}/sync/stream` (SSE, `{limit}`) → lit Chess.com (archives mensuelles, de la plus récente à la plus ancienne) et Lichess (export NDJSON), garde les parties standard dont la `source_key` n'est pas déjà dans le profil, les plus récentes d'abord, puis les analyse une à une (`importer.GameAnalysis`) et les rattache (`importer.attach_to_profile`). Chaque partie est enregistrée dès qu'elle est analysée ; `DELETE /api/profiles/{u}/sync` ou une nouvelle synchro du même profil arrête la précédente.
 - **Session perdue** (redémarrage, éviction) : l'API répond 404, l'UI recrée une session avec `POST /api/game/import` sur ses coups et rejoue l'action (`useChessGame.withSession`).
 
 ## Invariants à ne pas casser
@@ -67,7 +71,7 @@ Pièges d'environnement :
 - **Analyse déterministe** : `EngineInstance.analyze_position` envoie `ucinewgame` avant chaque recherche, donc un score ne dépend que de la position. C'est ce qui permet le pool parallèle et le cache. `bench/snapshots/baseline.json` est la référence : après tout changement d'analyse, `./check.ps1 -Bench` doit afficher « INVARIANT : OK », sinon re-baseliner volontairement.
 - **État d'ouverture** (`OpeningDetector`) mutable et dépendant de l'ordre : il n'est lu qu'en phase 1, jamais depuis un thread du pool.
 - **Mode dégradé** (pas de Stockfish) : les imports répondent 503 ; un coup sans analyse est classé `Inconnu`, exclu des stats, et une partie qui en contient n'est jamais rattachée à un profil.
-- **Profils** : écriture atomique (fichier temporaire + `os.replace`) sous verrou ; une partie réimportée remplace l'existante (même `source_key`).
+- **Profils** : écriture atomique (fichier temporaire + `os.replace`) sous verrou ; une partie réimportée remplace l'existante (même `source_key`). La `source_key` se calcule depuis les en-têtes PGN, jamais depuis l'URL de l'API (Chess.com : `url` ≠ `[Link]`). Une partie stockée garde les stats des deux camps (`white_stats` / `black_stats`, par phase, et son PGN) : le camp du propriétaire est décidé à la lecture, donc lier un compte après coup réattribue les parties déjà là.
 - **Sessions** en RAM, bornées : LRU au-delà de `MAX_SESSIONS` (200) ou après `SESSION_TTL_HOURS` (24 h).
 
 ## Règles de design (UI)
@@ -99,5 +103,6 @@ API non authentifiée (dont `DELETE /api/profiles/{username}`) : le backend éco
 - Pas de tests frontend (pas de Vitest) : la logique pure de `lib/` est testée seulement à la main dans le navigateur.
 - ACPL gonflé par les mats : `player_stats.py` soustrait des scores de mat encodés à ±100 pions sans les plafonner (ex. 624 pour les Noirs dans la partie de l'Opéra).
 - La classification « Coup brillant » a sa couleur et son glyphe côté UI, mais aucun libellé backend ne la produit encore.
-- `PlayerStats.calculate_phase_stats` existe mais n'est pas encore exposé par l'API (piste produit : stats par phase).
+- Stats par phase : `PlayerStats.calculate_phase_stats` est stocké par partie depuis la synchro (`white_phases` / `black_phases`) mais pas encore exposé par l'API (piste produit : enrichir l'onglet Profil). L'ancienne appli de bureau avait ces stats (`src/gui/user/stats_tab.py`, supprimé en 13863a2) ; ses données (`aggregated_stats`, `game_analyses`) restent dans les vieux fichiers de profil, non lues par le web.
 - Les profils peuvent contenir des doublons importés avant la déduplication ; ils sont remplacés au prochain réimport de la même partie.
+- Les parties stockées avant la synchro avec un camp « Unknown » n'ont pas de précision : elles ne comptent dans les stats qu'une fois resynchronisées (la synchro remonte l'historique, 20 à 200 parties par passage).
