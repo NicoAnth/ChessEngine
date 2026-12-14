@@ -255,6 +255,11 @@ class ProfileManager:
         }
 
     @_locked
+    def load_profile(self, username: str) -> Optional[Dict[str, Any]]:
+        """The whole stored profile (games included), as read from disk."""
+        return self._load_raw(username)
+
+    @_locked
     def known_source_keys(self, username: str) -> Set[str]:
         """source_key of every game already stored in the profile."""
         profile = self._load_raw(username) or {}

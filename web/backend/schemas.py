@@ -232,6 +232,139 @@ class SyncRequest(BaseModel):
 
 
 
+# ── Profile statistics (services/profile_stats.py) ──
+
+class FilterOption(BaseModel):
+    key: str
+    label: str
+    games: int
+
+
+class ResultCounts(BaseModel):
+    games: int
+    wins: int
+    draws: int
+    losses: int
+    score: Optional[float] = None  # % of the points: (wins + draws / 2) / games
+
+
+class GroupStat(ResultCounts):
+    """The owner's games of one colour, cadence, opening or opponent level."""
+    key: str
+    label: str
+    accuracy: Optional[float] = None
+    eco: Optional[str] = None  # openings only
+
+
+class TrendPoint(BaseModel):
+    id: Optional[str] = None
+    played_at: Optional[str] = None
+    accuracy: float
+    average: float  # rolling mean of the last games (profile_stats.TREND_WINDOW)
+    result: Optional[str] = None
+    opponent: Optional[str] = None
+    opponent_elo: Optional[int] = None
+    side: str
+    cadence: str
+
+
+class RatingPoint(BaseModel):
+    played_at: Optional[str] = None
+    rating: int
+
+
+class RatingSeries(BaseModel):
+    """The owner's rating on one platform and cadence (the PGN's, before each game)."""
+    platform: str
+    cadence: str
+    label: str
+    games: int
+    current: int
+    change: int
+    points: List[RatingPoint]
+
+
+class QualityRow(BaseModel):
+    classification: str
+    count: int
+    share: float
+
+
+class QualityStats(BaseModel):
+    games: int  # games with per-move counts (synced or imported since the sync)
+    moves: int
+    rows: List[QualityRow]
+    blunders_per_100: Optional[float] = None
+    mistakes_per_100: Optional[float] = None
+    inaccuracies_per_100: Optional[float] = None
+
+
+class PhaseStat(BaseModel):
+    phase: str
+    label: str
+    games: int
+    moves: int
+    accuracy: Optional[float] = None
+    blunders_per_100: Optional[float] = None
+    mistakes_per_100: Optional[float] = None
+
+
+class Situations(BaseModel):
+    critical: Optional[float] = None  # accuracy in critical positions
+    ahead: Optional[float] = None     # when better (eval > +0.5)
+    behind: Optional[float] = None    # when worse (eval < -0.5)
+
+
+class OpponentStats(BaseModel):
+    average_elo: Optional[int] = None
+    average_gap: Optional[int] = None  # opponent minus owner
+    groups: List[GroupStat]
+
+
+class BestGame(BaseModel):
+    id: Optional[str] = None
+    played_at: Optional[str] = None
+    accuracy: float
+    opponent: Optional[str] = None
+    opponent_elo: Optional[int] = None
+    result: Optional[str] = None
+    side: str
+
+
+class CurrentStreak(BaseModel):
+    kind: Optional[str] = None  # 'win' | 'loss' | 'draw'
+    length: int
+
+
+class Streaks(BaseModel):
+    current: CurrentStreak
+    best_win_streak: int
+    best_game: Optional[BestGame] = None
+
+
+class ProfileStatsResponse(BaseModel):
+    """GET /api/profiles/{username}/stats: the owner's analysed games, filtered."""
+    days: Optional[int] = None
+    cadence: Optional[str] = None
+    platform: Optional[str] = None
+    cadences: List[FilterOption]   # cadences present in the period (filter choices)
+    platforms: List[FilterOption]
+    results: ResultCounts
+    accuracy: Optional[float] = None
+    situations: Situations
+    colours: List[GroupStat]
+    trend: List[TrendPoint]  # oldest first, the last profile_stats.TREND_MAX_GAMES games
+    trend_window: int        # games in the rolling average of each TrendPoint
+    ratings: List[RatingSeries]
+    quality: QualityStats
+    phases: List[PhaseStat]
+    by_cadence: List[GroupStat]
+    openings_white: List[GroupStat]
+    openings_black: List[GroupStat]
+    opponents: OpponentStats
+    streaks: Streaks
+
+
 # ── Persisted profile schema — source of truth for user_profiles/web/<slug>.json ──
 
 class GameRecord(BaseModel):

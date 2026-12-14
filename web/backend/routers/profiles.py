@@ -6,13 +6,13 @@ read or DELETE any profile. This is only acceptable because the backend is meant
 to run on localhost for a single user (it binds 127.0.0.1). Do NOT expose it to
 the network without adding authentication and per-user scoping.
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ..schemas import (
     ProfileSummary, CreateProfileRequest, ProfileDetailsResponse,
-    LinkChessComRequest, LinkLichessRequest, ExternalGame, SyncRequest,
+    LinkChessComRequest, LinkLichessRequest, ExternalGame, SyncRequest, ProfileStatsResponse,
 )
 from ..managers.engine_manager import EngineManager
 from ..managers.profile_manager import format_time_control, profile_manager
@@ -20,6 +20,7 @@ from ..services.chesscom import ChessComService
 from ..services.importer import sse
 from ..services.lichess import LichessService
 from ..services.online import ExternalServiceError
+from ..services.profile_stats import CADENCE_LABEL, PLATFORM_LABEL, profile_stats
 from ..services.profile_sync import run_sync, sync_registry
 
 router = APIRouter()
@@ -65,6 +66,24 @@ def get_profile(username: str):
     if not data:
         raise HTTPException(status_code=404, detail="Profile not found")
     return data
+
+@router.get("/profiles/{username}/stats", response_model=ProfileStatsResponse)
+def get_profile_stats(
+    username: str,
+    days: Optional[int] = Query(default=None, ge=1, le=36500),
+    cadence: Optional[str] = None,
+    platform: Optional[str] = None,
+):
+    """The owner's statistics over the last `days` days (all games when omitted),
+    for one cadence and one platform (all when omitted)."""
+    profile = profile_manager.load_profile(username)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    if cadence and cadence not in CADENCE_LABEL:
+        raise HTTPException(status_code=400, detail=f"Unknown cadence '{cadence}'")
+    if platform and platform not in PLATFORM_LABEL:
+        raise HTTPException(status_code=400, detail=f"Unknown platform '{platform}'")
+    return profile_stats(profile, days=days, cadence=cadence, platform=platform)
 
 @router.put("/profiles/{username}/link/chesscom", response_model=Dict[str, str])
 def link_chesscom_profile(username: str, request: LinkChessComRequest):
