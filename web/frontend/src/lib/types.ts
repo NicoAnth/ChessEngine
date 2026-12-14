@@ -159,18 +159,6 @@ export type ProfileSummary = {
   total_games: number;
 };
 
-export type ProfileTimeControlStat = {
-  time_control: string;
-  games: number;
-  accuracy: number;
-};
-
-export type ProfileOpeningStat = {
-  eco: string;
-  name: string;
-  games: number;
-};
-
 export type ProfileHistoryItem = {
   id: string;
   imported_at: string;
@@ -253,6 +241,7 @@ export type ProfileDetails = {
     last_synced_at?: string | null;
     total_games: number;
   };
+  /** Header summary; the full statistics come from GET /profiles/{u}/stats (ProfileStats). */
   stats: {
     /** Games of the owner with an accuracy for their side: what the stats count. */
     analysed_games: number;
@@ -261,10 +250,94 @@ export type ProfileDetails = {
     accuracy_black: number;
     games_as_white: number;
     games_as_black: number;
-    by_time_control: ProfileTimeControlStat[];
-    top_openings: ProfileOpeningStat[];
   };
   history: ProfileHistoryItem[];
+};
+
+// ── Profile statistics (GET /profiles/{username}/stats, mirror of schemas.py) ──
+
+export type CadenceKey = 'bullet' | 'blitz' | 'rapid' | 'classical' | 'correspondence' | 'unknown';
+export type PlatformKey = 'chesscom' | 'lichess' | 'pgn';
+export type GameResult = 'win' | 'loss' | 'draw';
+
+export type StatsFilters = { days: number | null; cadence: CadenceKey | null; platform: PlatformKey | null };
+
+export type FilterOption = { key: string; label: string; games: number };
+
+export type ResultCounts = { games: number; wins: number; draws: number; losses: number; score: number | null };
+
+/** The owner's games of one colour, cadence, opening or opponent level. */
+export type GroupStat = ResultCounts & { key: string; label: string; accuracy: number | null; eco?: string | null };
+
+export type TrendPoint = {
+  id?: string | null;
+  played_at?: string | null;
+  accuracy: number;
+  /** Rolling mean of the last games. */
+  average: number;
+  result?: GameResult | null;
+  opponent?: string | null;
+  opponent_elo?: number | null;
+  side: 'White' | 'Black';
+  cadence: CadenceKey;
+};
+
+export type RatingSeries = {
+  platform: PlatformKey;
+  cadence: CadenceKey;
+  label: string;
+  games: number;
+  current: number;
+  change: number;
+  points: { played_at?: string | null; rating: number }[];
+};
+
+export type PhaseStat = {
+  phase: 'opening' | 'middlegame' | 'endgame';
+  label: string;
+  games: number;
+  moves: number;
+  accuracy: number | null;
+  blunders_per_100: number | null;
+  mistakes_per_100: number | null;
+};
+
+export type ProfileStats = {
+  days: number | null;
+  cadence: CadenceKey | null;
+  platform: PlatformKey | null;
+  cadences: FilterOption[];
+  platforms: FilterOption[];
+  results: ResultCounts;
+  accuracy: number | null;
+  situations: { critical: number | null; ahead: number | null; behind: number | null };
+  colours: GroupStat[];
+  /** Oldest first. */
+  trend: TrendPoint[];
+  /** Games in each point's rolling average. */
+  trend_window: number;
+  ratings: RatingSeries[];
+  quality: {
+    games: number;
+    moves: number;
+    rows: { classification: string; count: number; share: number }[];
+    blunders_per_100: number | null;
+    mistakes_per_100: number | null;
+    inaccuracies_per_100: number | null;
+  };
+  phases: PhaseStat[];
+  by_cadence: GroupStat[];
+  openings_white: GroupStat[];
+  openings_black: GroupStat[];
+  opponents: { average_elo: number | null; average_gap: number | null; groups: GroupStat[] };
+  streaks: {
+    current: { kind: GameResult | null; length: number };
+    best_win_streak: number;
+    best_game: {
+      id?: string | null; played_at?: string | null; accuracy: number; opponent?: string | null;
+      opponent_elo?: number | null; result?: GameResult | null; side: 'White' | 'Black';
+    } | null;
+  };
 };
 
 /** Progress of a single-game import (SSE `progress` events of /game/import/stream). */

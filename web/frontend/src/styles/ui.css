@@ -130,6 +130,27 @@
   text-underline-offset: 9px;
 }
 
+/* ─── Filter choices (profile stats: période, cadence, plateforme) ─── */
+
+.filter-choice {
+  height: 40px;
+  padding: 0 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.filter-choice:hover {
+  color: var(--text);
+}
+
+.filter-choice[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 8px;
+}
+
 /* ─── Move list ─── */
 
 .move-cell {

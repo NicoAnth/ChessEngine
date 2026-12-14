@@ -189,3 +189,55 @@ export function openingLine(status: OpeningStatus): string {
     : `théorie quittée au ${status.theoryLeftAtMove === 1 ? '1er' : `${status.theoryLeftAtMove}e`} coup`;
   return status.eco ? `${status.eco}, ${tail}` : tail.charAt(0).toUpperCase() + tail.slice(1);
 }
+
+// ── Profile statistics ──
+
+const SHORT_MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
+  'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+/** ISO date or instant → « 14 déc. » (« 14 déc. 2025 » another year); '' if unreadable. */
+export function formatShortDate(iso?: string | null, now: Date = new Date()): string {
+  if (!iso) return '';
+  const date = new Date(iso.replace(/\./g, '-'));
+  if (Number.isNaN(date.getTime())) return '';
+  const year = date.getFullYear() === now.getFullYear() ? '' : ` ${date.getFullYear()}`;
+  return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}${year}`;
+}
+
+/** A stat value with one decimal, or « — » when there is none. */
+export function formatStat(value?: number | null): string {
+  return typeof value === 'number' ? value.toFixed(1) : '—';
+}
+
+/** « +25 », « −12 », « 0 » (true minus sign). */
+export function formatSigned(value: number): string {
+  if (value > 0) return `+${value}`;
+  if (value < 0) return `${MINUS}${Math.abs(value)}`;
+  return '0';
+}
+
+export const RESULT_NAME: Record<'win' | 'loss' | 'draw', [singular: string, plural: string]> = {
+  win: ['victoire', 'victoires'],
+  draw: ['nulle', 'nulles'],
+  loss: ['défaite', 'défaites'],
+};
+
+/** « 1 victoire », « 3 défaites ». */
+export function resultCount(kind: 'win' | 'loss' | 'draw', count: number): string {
+  return `${count} ${RESULT_NAME[kind][count > 1 ? 1 : 0]}`;
+}
+
+/** « 12 parties », « 1 partie ». */
+export function gamesCount(count: number): string {
+  return `${count} partie${count > 1 ? 's' : ''}`;
+}
+
+/** A score in % of the points: « 54 % », or « — » without decided games. */
+export function formatScorePct(score: number | null): string {
+  return score === null ? '—' : `${Math.round(score)}\u202f%`;
+}
+
+/** « 12 parties · 7 V · 1 N · 4 D ». */
+export function recordLine(g: { games: number; wins: number; draws: number; losses: number }): string {
+  return `${gamesCount(g.games)} · ${g.wins} V · ${g.draws} N · ${g.losses} D`;
+}

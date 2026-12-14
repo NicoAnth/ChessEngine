@@ -46,6 +46,13 @@
   /* Error text (no boxes: the colour carries the meaning) */
   --danger: #FF7A6E;
 
+  /* Game results in the profile stats: a blue / gray / coral diverging set, checked
+     for colour-blind separation (green and red would merge for deuteranopes).
+     Always shown with their words (victoires, nulles, défaites). */
+  --result-win: #7CC4FF;
+  --result-draw: #6E685E;
+  --result-loss: #FF7A6E;
+
   /* Board « Glacier » (gris-bleu), the same in both themes */
   --board-light: #DDE4EA;
   --board-dark: #8597AA;
@@ -86,6 +93,10 @@
   --cls-blunder: #B91C1C;
 
   --danger: #B91C1C;
+
+  --result-win: #0B5A9C;
+  --result-draw: #8F897E;
+  --result-loss: #B53C0B;
 
   --board-shadow: 0 40px 80px -40px rgba(40, 36, 30, 0.45);
 

@@ -375,30 +375,11 @@ class ProfileManager:
         def _avg(values: List[float]) -> float:
             return round(sum(values) / len(values), 1) if values else 0.0
 
-        # The owner's analysed games: a known side and an accuracy for it.
+        # The owner's analysed games: a known side and an accuracy for it. This is
+        # the summary of the page header; the full statistics are services/profile_stats.py.
         mine = [(g, v) for g, v in views if v["user_accuracy"] is not None]
         white_acc = [float(v["user_accuracy"]) for _, v in mine if v["user_side"] == "White"]
         black_acc = [float(v["user_accuracy"]) for _, v in mine if v["user_side"] == "Black"]
-
-        by_time: Dict[str, Dict[str, Any]] = {}
-        for g, v in mine:
-            tc_display = format_time_control(g.get("time_control"))
-            row = by_time.setdefault(tc_display, {"time_control": tc_display, "games": 0, "accuracy_values": []})
-            row["games"] += 1
-            row["accuracy_values"].append(float(v["user_accuracy"]))
-        by_time_control = sorted(
-            ({"time_control": r["time_control"], "games": r["games"], "accuracy": _avg(r["accuracy_values"])}
-             for r in by_time.values()),
-            key=lambda x: x["games"], reverse=True,
-        )
-
-        opening_counts: Dict[str, Dict[str, Any]] = {}
-        for g, _ in mine:
-            eco = g.get("eco") or "Unknown"
-            opening_name = g.get("opening_name") or "Unknown opening"
-            row = opening_counts.setdefault(f"{eco}|{opening_name}", {"eco": eco, "name": opening_name, "games": 0})
-            row["games"] += 1
-        top_openings = sorted(opening_counts.values(), key=lambda x: x["games"], reverse=True)[:5]
 
         # Newest game first: when it was played, else when it was imported.
         history = []
@@ -426,8 +407,6 @@ class ProfileManager:
                 "accuracy_black": _avg(black_acc),
                 "games_as_white": len(white_acc),
                 "games_as_black": len(black_acc),
-                "by_time_control": by_time_control,
-                "top_openings": top_openings,
             },
             "history": history,
         }

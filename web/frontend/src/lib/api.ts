@@ -11,7 +11,9 @@ import type {
   NewGameResult,
   PositionEval,
   ProfileDetails,
+  ProfileStats,
   ProfileSummary,
+  StatsFilters,
   UndoResult,
 } from './types';
 
@@ -152,6 +154,14 @@ export const api = {
     request<{ message: string }>('PUT', `/profiles/${enc(username)}/link/lichess`, { lichess_username: lichessUsername }),
   chessComGames: (username: string) => request<ExternalGame[]>('GET', `/profiles/${enc(username)}/chesscom/games`),
   lichessGames: (username: string) => request<ExternalGame[]>('GET', `/profiles/${enc(username)}/lichess/games`),
+  profileStats: (username: string, filters: StatsFilters) => {
+    const query = new URLSearchParams();
+    if (filters.days) query.set('days', String(filters.days));
+    if (filters.cadence) query.set('cadence', filters.cadence);
+    if (filters.platform) query.set('platform', filters.platform);
+    const qs = query.toString();
+    return request<ProfileStats>('GET', `/profiles/${enc(username)}/stats${qs ? `?${qs}` : ''}`);
+  },
   /** Analyse up to `limit` games of the linked accounts that the profile does not have yet. */
   syncProfileStream: (username: string, limit: number, onEvent: (e: SyncEvent) => void, signal?: AbortSignal) =>
     streamEvents<SyncEvent>(`/profiles/${enc(username)}/sync/stream`, { limit }, onEvent, signal),
