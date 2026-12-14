@@ -1,8 +1,9 @@
 /**
  * « Profil » tab: choose / create / delete a local profile, link its Chess.com and
- * Lichess accounts, and read its statistics (accuracy overall and by colour, by
- * time control, most played openings). Games imported while a profile is active
- * are attached to it (see web/backend/services/importer.py).
+ * Lichess accounts, sync their games, and read its statistics (accuracy overall and
+ * by colour, by time control, most played openings). Synced games and games
+ * imported while a profile is active are attached to it (see
+ * web/backend/services/profile_sync.py and importer.py).
  */
 import type { Profiles } from '../hooks/useProfiles';
 import type { ProfileDetails } from '../lib/types';
@@ -10,6 +11,7 @@ import { ListRow, RowList } from '../components/ListRow';
 import { EmptyText, Page, Section, Zone } from '../components/Page';
 import { LinkedAccounts } from '../components/profile/LinkedAccounts';
 import { ProfileList } from '../components/profile/ProfileList';
+import { ProfileSync } from '../components/profile/ProfileSync';
 
 const games = (n: number) => `${n} partie${n > 1 ? 's' : ''}`;
 
@@ -20,13 +22,14 @@ export function ProfileView({ profiles }: { profiles: Profiles }) {
       eyebrow={details ? 'Profil actif' : undefined}
       title={details?.profile.username ?? 'Profils'}
       subtitle={details
-        ? `${games(details.profile.total_games)} · les parties importées pendant que ce profil est actif y sont rattachées.`
-        : 'Un profil suit votre précision au fil des parties que vous importez.'}
+        ? `${games(details.stats.analysed_games)} analysée${details.stats.analysed_games > 1 ? 's' : ''} · vos parties en ligne synchronisées et celles importées avec ce profil actif.`
+        : 'Un profil suit votre précision au fil des parties que vous synchronisez ou importez.'}
     >
       <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[300px_minmax(0,1fr)]">
         <ProfileList profiles={profiles} />
         {details ? (
           <div className="flex min-w-0 flex-col gap-10">
+            <ProfileSync details={details} profiles={profiles} />
             <ProfileStats details={details} />
             <LinkedAccounts details={details} profiles={profiles} />
           </div>
@@ -39,13 +42,12 @@ export function ProfileView({ profiles }: { profiles: Profiles }) {
 }
 
 function ProfileStats({ details }: { details: ProfileDetails }) {
-  const { stats, profile } = details;
-  const hasGames = profile.total_games > 0;
-  const pct = (v: number) => (hasGames ? v.toFixed(1) : '—');
+  const { stats } = details;
+  const pct = (v: number, n: number) => (n > 0 ? v.toFixed(1) : '—');
   const big = [
-    { label: 'Précision globale', value: pct(stats.overall_accuracy), detail: games(profile.total_games), accent: true },
-    { label: 'Avec les Blancs', value: pct(stats.accuracy_white), detail: games(stats.games_as_white) },
-    { label: 'Avec les Noirs', value: pct(stats.accuracy_black), detail: games(stats.games_as_black) },
+    { label: 'Précision globale', value: pct(stats.overall_accuracy, stats.analysed_games), detail: games(stats.analysed_games), accent: true },
+    { label: 'Avec les Blancs', value: pct(stats.accuracy_white, stats.games_as_white), detail: games(stats.games_as_white) },
+    { label: 'Avec les Noirs', value: pct(stats.accuracy_black, stats.games_as_black), detail: games(stats.games_as_black) },
   ];
   return (
     <>

@@ -59,11 +59,14 @@ const enc = encodeURIComponent;
  * `data:` frame (parsed JSON), until the stream ends. Throws ApiError if the
  * request itself fails (the routes validate before streaming).
  */
-async function streamEvents<E>(path: string, body: unknown, onEvent: (event: E) => void): Promise<void> {
+async function streamEvents<E>(
+  path: string, body: unknown, onEvent: (event: E) => void, signal?: AbortSignal,
+): Promise<void> {
   const response = await fetch(`${API_URL}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   });
   if (!response.ok) throw await errorFrom(response);
   const reader = response.body?.getReader();
@@ -108,6 +111,16 @@ export type BatchEvent =
   | { type: 'game_error'; index: number; label: string; message: string }
   | { type: 'done'; batch_id: string; total_games: number; analyzed: number };
 
+/** Profile sync (see web/backend/services/profile_sync.py run_sync). */
+export type SyncEvent =
+  | { type: 'fetching' }
+  | { type: 'warning'; message: string }
+  | { type: 'sync_start'; total: number; chesscom: number; lichess: number }
+  | { type: 'sync_progress'; game_current: number; game_total: number; label: string; source: 'chesscom' | 'lichess'; time_control?: string; move_current: number; move_total: number }
+  | { type: 'game_done'; game_current: number; game_total: number; label: string; source: 'chesscom' | 'lichess'; stored: boolean; accuracy?: number | null; result?: string }
+  | { type: 'game_error'; game_current: number; game_total: number; label: string; message: string }
+  | { type: 'done'; added: number; failed: number; total: number; cancelled: boolean };
+
 // ── Endpoints ──
 
 export const api = {
@@ -139,4 +152,8 @@ export const api = {
     request<{ message: string }>('PUT', `/profiles/${enc(username)}/link/lichess`, { lichess_username: lichessUsername }),
   chessComGames: (username: string) => request<ExternalGame[]>('GET', `/profiles/${enc(username)}/chesscom/games`),
   lichessGames: (username: string) => request<ExternalGame[]>('GET', `/profiles/${enc(username)}/lichess/games`),
+  /** Analyse up to `limit` games of the linked accounts that the profile does not have yet. */
+  syncProfileStream: (username: string, limit: number, onEvent: (e: SyncEvent) => void, signal?: AbortSignal) =>
+    streamEvents<SyncEvent>(`/profiles/${enc(username)}/sync/stream`, { limit }, onEvent, signal),
+  cancelSync: (username: string) => request<{ cancelled: boolean }>('DELETE', `/profiles/${enc(username)}/sync`),
 };

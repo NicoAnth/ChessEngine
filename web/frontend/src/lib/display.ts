@@ -116,6 +116,16 @@ export function formatPgnDate(raw?: string): string {
   return `${d} ${MONTHS[m - 1]} ${year}`;
 }
 
+/** ISO-8601 instant → « 14 décembre à 13:05 » (the year only when it is not this one). */
+export function formatDateTime(iso?: string | null, now: Date = new Date()): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = date.getFullYear() === now.getFullYear() ? '' : ` ${date.getFullYear()}`;
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}${year} à ${time}`;
+}
+
 /** « 1–0 », « 0–1 », « ½–½ »; '' for an unfinished game. */
 export function formatResult(result?: string): string {
   if (result === '1-0') return '1–0';

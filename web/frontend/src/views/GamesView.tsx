@@ -106,7 +106,8 @@ export function GamesView({ game, profiles, onShowAnalysis, onShowProfile }: Pro
                 <ListRow
                   key={h.id}
                   title={`${h.white ?? '?'} – ${h.black ?? '?'}`}
-                  detail={[formatPgnDate(h.date), h.time_control, h.opening_name].filter(Boolean).join(' · ')}
+                  detail={[h.user_result && RESULT_WORD[h.user_result], formatPgnDate(h.date), h.time_control, h.opening_name]
+                    .filter(Boolean).join(' · ')}
                   trailing={accuracy(h.user_accuracy)}
                 />
               ))}
@@ -164,6 +165,7 @@ function OnlineGames({ platform, account, fetchGames, onAnalyse, isBusy }: {
                 new Date(g.end_time * 1000).toLocaleDateString('fr-FR'),
                 g.time_control,
                 COLOR_WORD[g.user_color] ?? '',
+                g.analysed ? 'déjà dans le profil' : '',
               ].filter(Boolean).join(' · ')}
               trailing={RESULT_WORD[g.user_result] ?? g.user_result}
               action={

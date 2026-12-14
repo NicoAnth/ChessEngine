@@ -187,25 +187,60 @@ export type ProfileHistoryItem = {
   white_elo?: string;
   black_elo?: string;
   moves?: number;
+  /** ISO-8601, from the PGN headers (games stored since the profile sync). */
+  played_at?: string | null;
+  /** From the profile owner's point of view, decided with the linked accounts. */
   user_side?: 'White' | 'Black' | 'Unknown';
-  user_accuracy?: number;
+  user_accuracy?: number | null;
+  user_result?: 'win' | 'loss' | 'draw' | null;
+  user_elo?: string | null;
+  opponent?: string | null;
+  opponent_elo?: string | null;
   user_precision?: number;
   user_best_move_percentage?: number;
 };
 
 export type ExternalGame = {
-    uuid: string;
-    source: 'chesscom' | 'lichess';
-    url?: string;
-    pgn?: string;
-    time_control?: string;
-    end_time: number;
-    rated: boolean;
-    fen?: string;
-    user_color: string;
-    user_result: string;
-    opponent_username: string;
-    opponent_rating?: number;
+  uuid: string;
+  source: 'chesscom' | 'lichess';
+  /** Same identity as the stored game once analysed. */
+  source_key?: string | null;
+  url?: string;
+  pgn?: string;
+  time_control?: string;
+  time_class?: string | null;
+  end_time: number;
+  rated: boolean;
+  fen?: string;
+  user_color: string;
+  user_result: string;
+  user_rating?: number | null;
+  opponent_username: string;
+  opponent_rating?: number;
+  /** Already analysed and stored in the profile. */
+  analysed: boolean;
+};
+
+/** State of a profile sync (see useProfiles.syncProfile). */
+export type SyncProgress = {
+  phase: 'fetching' | 'analysing';
+  gameCurrent: number;
+  gameTotal: number;
+  label: string;
+  source: 'chesscom' | 'lichess' | null;
+  moveCurrent: number;
+  moveTotal: number;
+  added: number;
+};
+
+/** How the last sync ended, shown until the next one starts. */
+export type SyncOutcome = {
+  added: number;
+  failed: number;
+  total: number;
+  cancelled: boolean;
+  warnings: string[];
+  error?: string;
 };
 
 export type ProfileDetails = {
@@ -215,9 +250,12 @@ export type ProfileDetails = {
     lichess_username?: string;
     created_at?: string;
     updated_at?: string;
+    last_synced_at?: string | null;
     total_games: number;
   };
   stats: {
+    /** Games of the owner with an accuracy for their side: what the stats count. */
+    analysed_games: number;
     overall_accuracy: number;
     accuracy_white: number;
     accuracy_black: number;
