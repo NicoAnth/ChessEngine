@@ -36,6 +36,7 @@ Pièges d'environnement :
 | Libellés de classification | `src/analysis/classifications.py` **et** son miroir `web/frontend/src/lib/classifications.ts` (+ ordre, slug ; la couleur est `--cls-<slug>` dans `styles/theme.css`) |
 | Calcul d'un coup analysé (insight) | `web/backend/services/analysis.py` (`build_insight` pur ; `compute_move_insight` en direct) |
 | Précision, ACPL, compteurs | `src/analysis/player_stats.py` |
+| Statistiques du profil (score, courbe, classement, qualité des coups, phases, ouvertures, adversaires, séries) | `web/backend/services/profile_stats.py` (pur, filtres période / cadence / plateforme) → `GET /api/profiles/{u}/stats` ; UI `components/profile/stats/` (`ProfileDashboard`, `AccuracyTrend`, `StatParts`) + `hooks/useProfileStats.ts` |
 | Difficulté de partie (1-10) | `web/backend/services/difficulty.py` |
 | Fin d'un import (session, stats, profil) | `web/backend/services/importer.py` (`finalize_import`) |
 | Routes de partie / import / lot | `web/backend/routers/game.py` |
@@ -48,7 +49,7 @@ Pièges d'environnement :
 | Encodage des évals / affichage des mats | `services/analysis.py` `position_eval` + `web/frontend/src/lib/utils.ts` `parseEval` / `formatScore` |
 | État de la partie côté UI | `hooks/useChessGame.ts` (plateau + session), `useReviewNavigation.ts`, `useImport.ts`, `useProfiles.ts` |
 | Onglets (Analyse, Rapport, Parties, Profil) | `web/frontend/src/App.tsx` (onglet actif, vues toujours montées) + une vue par onglet dans `src/views/` ; en-tête `components/AppHeader.tsx` |
-| Couleurs, polices, thème clair/sombre | `web/frontend/src/styles/theme.css` (seule source des couleurs : surfaces, texte, accent, classifications, échiquier) ; classes partagées (boutons, onglets, listes, icônes) dans `styles/ui.css` |
+| Couleurs, polices, thème clair/sombre | `web/frontend/src/styles/theme.css` (seule source des couleurs : surfaces, texte, accent, classifications, résultats `--result-*`, échiquier) ; classes partagées (boutons, onglets, listes, icônes) dans `styles/ui.css` |
 | Textes français affichés (coup, éval, précision, ouverture, dates) | `web/frontend/src/lib/display.ts` (fonctions pures) |
 | Échiquier, pièces, flèche, barre d'éval, promotion | `web/frontend/src/components/board/` ; pièces `assets/pieces/*.svg` branchées dans `caissaPieces.tsx` |
 | Icônes de qualité d'un coup | `assets/classifications/<slug>.svg` (glyphes en `currentColor`) + `components/ClassificationIcon.tsx` (masque CSS) |
@@ -103,6 +104,6 @@ API non authentifiée (dont `DELETE /api/profiles/{username}`) : le backend éco
 - Pas de tests frontend (pas de Vitest) : la logique pure de `lib/` est testée seulement à la main dans le navigateur.
 - ACPL gonflé par les mats : `player_stats.py` soustrait des scores de mat encodés à ±100 pions sans les plafonner (ex. 624 pour les Noirs dans la partie de l'Opéra).
 - La classification « Coup brillant » a sa couleur et son glyphe côté UI, mais aucun libellé backend ne la produit encore.
-- Stats par phase : `PlayerStats.calculate_phase_stats` est stocké par partie depuis la synchro (`white_phases` / `black_phases`) mais pas encore exposé par l'API (piste produit : enrichir l'onglet Profil). L'ancienne appli de bureau avait ces stats (`src/gui/user/stats_tab.py`, supprimé en 13863a2) ; ses données (`aggregated_stats`, `game_analyses`) restent dans les vieux fichiers de profil, non lues par le web.
+- Les vieux fichiers de profil gardent les données de l'ancienne appli de bureau (`aggregated_stats`, `game_analyses`), que le web ne lit pas ; les parties stockées avant la synchro n'ont ni compteurs par coup ni stats par phase (la qualité des coups et les phases ne comptent que les parties synchronisées ou importées depuis).
 - Les profils peuvent contenir des doublons importés avant la déduplication ; ils sont remplacés au prochain réimport de la même partie.
 - Les parties stockées avant la synchro avec un camp « Unknown » n'ont pas de précision : elles ne comptent dans les stats qu'une fois resynchronisées (la synchro remonte l'historique, 20 à 200 parties par passage).
