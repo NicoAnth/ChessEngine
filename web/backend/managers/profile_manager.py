@@ -1,7 +1,9 @@
 """Local profiles, one JSON file each in user_profiles/web/<slug>.json.
 
-A profile stores the games analysed while it was active (stats only, plus the PGN)
-and the Chess.com / Lichess accounts linked to it. Which side the owner played is
+A profile stores the games analysed while it was active (stats, time summary and
+PGN) and the Chess.com / Lichess accounts linked to it. The analysis of every move
+of those games lives next to it in SQLite (user_profiles/web/<slug>.sqlite, see
+`ProfileManager.moves` and managers/move_store.py). Which side the owner played is
 decided from the player names against every identity of the profile (its own name
 and the linked accounts), at read time, so linking an account later re-attributes
 the games already stored. Files written by older code keep their extra keys.
@@ -22,12 +24,13 @@ import uuid
 from ..config import PROFILE_DIR
 from ..schemas import GameRecord, StoredProfile
 from ..services.online import url_key
+from .move_store import MoveStore
 
 
 logger = logging.getLogger(__name__)
 
 # Heavy per-game fields kept on disk for later use but left out of the API history.
-_HISTORY_HIDDEN = ("pgn", "white_stats", "black_stats", "white_phases", "black_phases")
+_HISTORY_HIDDEN = ("pgn", "white_stats", "black_stats", "white_phases", "black_phases", "white_time", "black_time")
 
 
 def _now_iso() -> str:
@@ -151,6 +154,8 @@ class ProfileManager:
         self.directory = directory
         self.directory.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        # Every move of the stored games, one SQLite file per profile.
+        self.moves = MoveStore(lambda username: self._path_for(username).with_suffix(".sqlite"))
 
     def _slugify(self, username: str) -> str:
         slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", username.strip().lower())
@@ -185,9 +190,11 @@ class ProfileManager:
 
     @_locked
     def delete_profile(self, username: str) -> bool:
+        """Delete the profile, its moves and its training cards."""
         path = self._path_for(username)
         if path.exists():
             path.unlink()
+            self.moves.delete(username)
             return True
         return False
 
@@ -265,6 +272,11 @@ class ProfileManager:
         profile = self._load_raw(username) or {}
         return {g["source_key"] for g in profile.get("games", []) if g.get("source_key")}
 
+    def analysed_source_keys(self, username: str) -> Set[str]:
+        """source_key of the stored games whose every move is stored too. The sync
+        analyses the others again, so games stored before the move store fill in."""
+        return self.known_source_keys(username) & self.moves.analysed_keys(username)
+
     @_locked
     def update_profile(self, username: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         profile = self._load_raw(username)
@@ -291,10 +303,12 @@ class ProfileManager:
         difficulty: Dict[str, Any],
         phase_stats: Optional[Dict[str, Any]] = None,
         pgn: Optional[str] = None,
+        time_stats: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """Store an analysed game in the profile. A game already stored (same
         game_key) is replaced in place, keeping its id. `phase_stats` holds the
-        per-phase stats of each side ({"white": …, "black": …}). Returns True if
+        per-phase stats of each side ({"white": …, "black": …}), `time_stats` the
+        clock summary of each side (services/clock.time_summary). Returns True if
         the game was new."""
         profile = self._load_raw(username)
         if not profile:
@@ -315,6 +329,7 @@ class ProfileManager:
                 final_opening = op
 
         phases = phase_stats or {}
+        times = time_stats or {}
         game_record = GameRecord(
             id=str(uuid.uuid4()),
             source_key=game_key(headers, move_evaluations),
@@ -343,6 +358,8 @@ class ProfileManager:
             black_stats=black_stats or None,
             white_phases=phases.get("white"),
             black_phases=phases.get("black"),
+            white_time=times.get("white"),
+            black_time=times.get("black"),
             pgn=pgn,
         ).model_dump(mode="json")
 
@@ -371,6 +388,7 @@ class ProfileManager:
         games = profile.get("games", [])
         names = identities(profile)
         views = [(g, user_view(g, names)) for g in games]
+        with_moves = self.moves.analysed_keys(username)
 
         def _avg(values: List[float]) -> float:
             return round(sum(values) / len(values), 1) if values else 0.0
@@ -388,6 +406,7 @@ class ProfileManager:
             entry = {k: val for k, val in g.items() if k not in _HISTORY_HIDDEN}
             entry.update(v)
             entry["time_control"] = format_time_control(g.get("time_control"))
+            entry["has_moves"] = bool(g.get("source_key")) and g["source_key"] in with_moves
             history.append(entry)
 
         return {

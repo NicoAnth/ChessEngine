@@ -2,8 +2,9 @@
 
 The import endpoints used to repeat the same "finish the import" code: store the
 analysed game in its session, compute both sides' stats and the difficulty,
-attach the game to the active profile, format headers for display. It lives here
-once, so the routers only parse requests and stream progress.
+attach the game to the active profile (its record, and every move in the move
+store), format headers for display. It lives here once, so the routers only parse
+requests and stream progress.
 """
 import json
 import logging
@@ -15,8 +16,9 @@ import chess.pgn
 from src.analysis.classifications import Classification
 from src.analysis.player_stats import PlayerStats
 from src.core.chess_game import ChessGame
-from ..managers.profile_manager import profile_manager
+from ..managers.profile_manager import game_key, played_at, profile_manager
 from .analysis import build_evaluations, iter_analyze_fens, replay_and_snapshot, snapshot_fens
+from .clock import game_time_summaries
 from .difficulty import calculate_difficulty
 
 logger = logging.getLogger(__name__)
@@ -95,12 +97,26 @@ class GameAnalysis:
         return build_evaluations(self.snapshots, self.analyses)
 
 
-def export_pgn(headers: Dict[str, str], board: chess.Board) -> str:
-    """The game as a PGN text: its headers and the moves played on `board`."""
+def export_pgn(headers: Dict[str, str], board: chess.Board, clocks: Optional[List[Optional[float]]] = None) -> str:
+    """The game as a PGN text: its headers, the moves played on `board` and, when
+    given, each move's clock as a [%clk] comment (None = no clock for that move)."""
     pgn_game = chess.pgn.Game.from_board(board)
     for name, value in headers.items():
         pgn_game.headers[name] = value
+    node = pgn_game
+    for clock in clocks or []:
+        node = node.next()
+        if node is None:
+            break
+        if clock is not None:
+            node.set_clock(clock)
     return str(pgn_game)
+
+
+def final_opening_name(evaluations: List[Dict[str, Any]]) -> Optional[str]:
+    """Name of the last opening recognised in the game, if any."""
+    names = [ev["opening"].get("name") for ev in evaluations if ev.get("opening")]
+    return names[-1] if names else None
 
 
 def phase_summary(moves: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -118,9 +134,10 @@ def attach_to_profile(
     headers: Dict[str, str],
     stats: Dict[str, Any],
 ) -> bool:
-    """Store an analysed game in a profile, with its per-phase stats and PGN.
-    A degraded game (some moves without engine analysis) is never attached: its
-    stats would be wrong. Returns True when the game was stored."""
+    """Store an analysed game in a profile: its record (stats per side and per
+    phase, clock summary, PGN with its clock comments) and every move in the move
+    store. A degraded game (some moves without engine analysis) is never attached:
+    its stats would be wrong. Returns True when the game was stored."""
     if is_degraded(evaluations):
         logger.warning("Not attaching a partially analysed game to profile '%s'", profile_username)
         return False
@@ -134,12 +151,35 @@ def attach_to_profile(
             black_stats=stats["black_stats"],
             difficulty=stats["difficulty"],
             phase_stats={"white": phase_summary(white), "black": phase_summary(black)},
-            pgn=export_pgn(headers, game.board),
+            pgn=export_pgn(headers, game.board, [ev.get("clock") for ev in evaluations]),
+            time_stats=game_time_summaries(evaluations, headers.get("TimeControl")),
         )
-        return True
     except Exception as e:
         logger.warning("Failed to attach imported game to profile '%s': %s", profile_username, e)
         return False
+    try:
+        profile_manager.moves.save_game(
+            profile_username, game_key(headers, evaluations), headers, game.board.root().fen(), evaluations,
+            played_at=played_at(headers), opening=final_opening_name(evaluations))
+    except Exception as e:
+        # The record is stored; without its moves the next sync analyses it again.
+        logger.warning("Failed to store the moves of a game of profile '%s': %s", profile_username, e)
+    return True
+
+
+def restore_stored_game(session: Dict[str, Any], stored: Dict[str, Any]) -> None:
+    """Fill a session with a game of the move store (move_store.load_game): the
+    board is replayed (the opening detector with it) and the stored insights are
+    used as they are, so no engine work is needed."""
+    game = ChessGame()
+    game.board = chess.Board(stored["initial_fen"])
+    for insight in stored["moves"]:
+        if not game.make_move(chess.Move.from_uci(insight["uci"])):
+            raise ValueError(f"Illegal stored move {insight['uci']}")
+    session["game"] = game
+    session["move_evaluations"] = stored["moves"]
+    session["headers"] = stored["headers"]
+    session["score_cache"] = {}
 
 
 def finalize_import(

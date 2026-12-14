@@ -207,4 +207,4 @@ def test_sync_analyses_new_games_once(tmp_path, monkeypatch):
     assert "Qh4#" in stored["pgn"] and set(stored["white_phases"]) == {"opening", "middlegame", "endgame"}
 
     # Second sync: the game is already in the profile, nothing to analyse.
-    assert sync()[-1] == {"type": "done", "added": 0, "failed": 0, "total": 0, "cancelled": False}
+    assert sync()[-1] == {"type": "done", "added": 0, "refreshed": 0, "failed": 0, "total": 0, "cancelled": False}

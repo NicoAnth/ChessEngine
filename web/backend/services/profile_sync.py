@@ -2,7 +2,9 @@
 yet and attach them to it, newest first.
 
 `collect_new_games` reads Chess.com and Lichess (newest first) and keeps the games
-whose identity (services/online.url_key) is not stored yet. `run_sync` analyses
+whose identity (services/online.url_key) is not stored yet, or is stored without
+its moves (games saved before the move store, or before the clock was read): those
+are analysed again and replaced, so the history fills in pass after pass. `run_sync` analyses
 them one after another on the engine pool, each one saturating it, and yields
 plain event dicts that the router streams as SSE. Each game is saved as soon as
 it is analysed, so a sync that stops (the Stop button, a closed page, a new sync
@@ -114,18 +116,21 @@ def _label(game: Dict[str, Any]) -> str:
 
 def run_sync(username: str, limit: int, pool, stop: threading.Event) -> Iterator[Dict[str, Any]]:
     """Sync events, in order: fetching, warning*, sync_start, then per game
-    sync_progress* and game_done (or game_error), and finally done."""
+    sync_progress* and game_done (or game_error), and finally done. `refresh`
+    counts the games already in the profile that are analysed again for their moves."""
     profile = profile_manager.get_profile(username) or {}
     yield {"type": "fetching"}
-    games, warnings = collect_new_games(profile, profile_manager.known_source_keys(username), limit, stop)
+    stored = profile_manager.known_source_keys(username)
+    games, warnings = collect_new_games(profile, profile_manager.analysed_source_keys(username), limit, stop)
     for message in warnings:
         yield {"type": "warning", "message": message}
     total = len(games)
     yield {"type": "sync_start", "total": total,
            "chesscom": sum(g["source"] == "chesscom" for g in games),
-           "lichess": sum(g["source"] == "lichess" for g in games)}
+           "lichess": sum(g["source"] == "lichess" for g in games),
+           "refresh": sum(g.get("source_key") in stored for g in games)}
 
-    added = failed = 0
+    added = refreshed = failed = 0
     for i, game in enumerate(games):
         if stop.is_set():
             break
@@ -151,16 +156,20 @@ def run_sync(username: str, limit: int, pool, stop: threading.Event) -> Iterator
 
         evaluations = analysis.evaluations
         stats = game_stats(evaluations)
-        stored = attach_to_profile(username, analysis.game, evaluations, clean_headers(parsed), stats)
-        if stored:
-            added += 1
-        else:
+        refresh = game.get("source_key") in stored
+        ok = attach_to_profile(username, analysis.game, evaluations, clean_headers(parsed), stats)
+        if not ok:
             failed += 1
+        elif refresh:
+            refreshed += 1
+        else:
+            added += 1
         mine = stats["white_stats"] if game["user_color"] == "white" else stats["black_stats"]
-        yield {"type": "game_done", **position, "stored": stored,
+        yield {"type": "game_done", **position, "stored": ok, "refreshed": ok and refresh,
                "accuracy": mine.get("accuracy"), "result": game.get("user_result")}
 
     cancelled = stop.is_set()
     if not cancelled:
         profile_manager.update_profile(username, {"last_synced_at": datetime.now(timezone.utc).isoformat()})
-    yield {"type": "done", "added": added, "failed": failed, "total": total, "cancelled": cancelled}
+    yield {"type": "done", "added": added, "refreshed": refreshed, "failed": failed, "total": total,
+           "cancelled": cancelled}
