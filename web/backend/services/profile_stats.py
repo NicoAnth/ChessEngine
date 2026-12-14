@@ -5,7 +5,8 @@ computed from the stored game records (no engine work, no network).
 owner (side decided with profile_manager.user_view, so the linked accounts count).
 `profile_stats` filters those rows by period, cadence and platform, then
 aggregates: results, accuracy per game and over time, ratings, move quality,
-phases, situations, cadences, colours, openings, opponents and streaks. Every
+phases, situations, cadences, colours, openings, opponents, streaks and time
+management (the clock summaries of services/clock.py). Every
 figure is computed on the same filtered rows, so the numbers always agree.
 """
 from datetime import datetime, timedelta, timezone
@@ -126,6 +127,7 @@ def owner_games(profile: Dict[str, Any]) -> List[Dict[str, Any]]:
             "ahead": side_stats.get("t1_accuracy"),
             "behind": side_stats.get("t2_accuracy"),
             "phases": record.get(f"{colour}_phases"),
+            "time": record.get(f"{colour}_time"),
         })
     oldest = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: r["when"] or oldest)
@@ -220,6 +222,37 @@ def _phases(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "mistakes_per_100": round(100 * mistakes / moves, 1) if moves else None,
         })
     return out
+
+
+def _time(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The owner's time management over the games that have clock data."""
+    parts = [r["time"] for r in rows if r.get("time") and r["time"].get("moves")]
+
+    def total(key: str) -> int:
+        return sum(p.get(key) or 0 for p in parts)
+
+    def share(part: float, whole: float) -> Optional[float]:
+        return round(100 * part / whole, 1) if whole else None
+
+    moves, errors = total("moves"), total("errors")
+    trouble_moves, trouble_errors = total("trouble_moves"), total("trouble_errors")
+    only, fast = total("only_moves"), total("only_moves_fast")
+    missed, fast_missed = total("only_moves_missed"), total("only_moves_fast_missed")
+    return {
+        "games": len(parts),
+        "moves": moves,
+        "average_move_time": round(total("total") / moves, 1) if moves else None,
+        "opening_share": _avg(100 * p["opening"] / p["base"] for p in parts if p.get("base")),
+        "trouble_games": sum(1 for p in parts if p.get("trouble_moves")),
+        "trouble_moves": trouble_moves,
+        "trouble_errors_per_100": share(trouble_errors, trouble_moves),
+        "normal_errors_per_100": share(errors - trouble_errors, moves - trouble_moves),
+        "trouble_error_share": share(trouble_errors, errors),
+        "only_moves": only,
+        "only_moves_fast_share": share(fast, only),
+        "fast_miss_rate": share(fast_missed, fast),
+        "slow_miss_rate": share(missed - fast_missed, only - fast),
+    }
 
 
 def _openings(rows: List[Dict[str, Any]], side: str) -> List[Dict[str, Any]]:
@@ -323,4 +356,5 @@ def profile_stats(
         "openings_black": _openings(rows, "Black"),
         "opponents": _opponents(rows),
         "streaks": _streaks(rows),
+        "time": _time(rows),
     }

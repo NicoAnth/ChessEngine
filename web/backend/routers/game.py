@@ -35,6 +35,8 @@ from ..services.importer import (
     turn_name,
     finalize_import,
 )
+from ..services.clock import game_time_summaries
+from ..services.key_moments import game_key_moments
 
 logger = logging.getLogger(__name__)
 
@@ -387,6 +389,7 @@ def get_game_insights(session_id: str):
         eval_chart.append({"ply": i + 1, "score": round(float(score), 2)})
 
     stats = game_stats(move_evaluations)
+    times = game_time_summaries(move_evaluations, session.get("headers", {}).get("TimeControl"))
     return {
         "initial_fen": game.board.root().fen(),
         "opening": game.get_current_opening(),
@@ -397,4 +400,7 @@ def get_game_insights(session_id: str):
         "headers": display_headers(session.get("headers", {})),
         "eval_chart": eval_chart,
         "difficulty": stats["difficulty"],
+        "key_moments": game_key_moments(move_evaluations),
+        "white_time": times["white"],
+        "black_time": times["black"],
     }

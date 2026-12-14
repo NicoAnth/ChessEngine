@@ -60,10 +60,19 @@ class LastOpeningInfo(OpeningInfo):
     move_index: Optional[int] = None  # ply index of the last move still in theory
 
 
+class EngineLine(BaseModel):
+    """An engine line (ENGINE_ANALYSIS["line_plies"] plies at most) and its score in
+    pawns from the MOVER's point of view."""
+    uci: List[str]
+    san: List[str]
+    score: float
+
+
 class MoveInsight(BaseModel):
     """One analysed move (services/analysis.py build_insight). Scores in pawns from
     the MOVER's point of view. A degraded insight (no engine) only fills the fields
-    up to `opening`, with classification UNKNOWN."""
+    up to `opening`, with classification UNKNOWN. `clock` / `time_spent` (seconds)
+    come from the PGN's clock comments, when it has them (services/clock.py)."""
     model_config = ConfigDict(extra="allow")
 
     move_num: int
@@ -83,6 +92,10 @@ class MoveInsight(BaseModel):
     top_moves_eval_drop: Optional[float] = None
     is_capture: Optional[bool] = None
     is_critical: Optional[bool] = None
+    lines: Optional[List[EngineLine]] = None  # the engine's top lines before the move
+    refutation: Optional[EngineLine] = None   # its best line after the move
+    clock: Optional[float] = None             # mover's clock after the move
+    time_spent: Optional[float] = None
 
 
 class SideStats(BaseModel):
@@ -112,6 +125,40 @@ class EvalPoint(BaseModel):
     score: float  # White-POV pawns after that ply
 
 
+class TimeSummary(BaseModel):
+    """One side's time management in one game (services/clock.py time_summary), in seconds."""
+    base: float
+    increment: float
+    moves: int
+    total: float
+    average: float
+    opening: float               # spent in the opening phase
+    trouble_moves: int           # moves started in time trouble
+    trouble_errors: int          # errors (Erreur, Grosse erreur) among them
+    errors: int
+    only_moves: int              # positions with a single good move
+    only_moves_fast: int         # … played fast (under half the average time)
+    only_moves_missed: int       # … where it was missed
+    only_moves_fast_missed: int
+    final_clock: Optional[float] = None
+
+
+class KeyMoment(BaseModel):
+    """A turning point of the game (services/key_moments.py), chances in %."""
+    ply: int  # 1-based: the move is moves[ply - 1]
+    side: str
+    win_before: float
+    win_after: float
+    loss: float
+    missed: bool  # the move missed the chance to punish an opponent's error
+
+
+class KeyMoments(BaseModel):
+    all: List[KeyMoment]
+    white: List[KeyMoment]
+    black: List[KeyMoment]
+
+
 class GameInsightsResponse(BaseModel):
     initial_fen: str
     opening: Optional[OpeningInfo] = None
@@ -122,6 +169,9 @@ class GameInsightsResponse(BaseModel):
     headers: Dict[str, str]
     eval_chart: List[EvalPoint]
     difficulty: Difficulty
+    key_moments: KeyMoments
+    white_time: Optional[TimeSummary] = None
+    black_time: Optional[TimeSummary] = None
 
 
 class BatchGameSummary(BaseModel):
@@ -227,8 +277,72 @@ class ExternalGame(BaseModel):
 
 class SyncRequest(BaseModel):
     """Sync a profile: analyse up to `limit` games of its linked accounts that it
-    does not have yet, newest first (services/profile_sync.py)."""
+    does not have yet (or has without its moves), newest first (services/profile_sync.py)."""
     limit: int = Field(default=50, ge=1, le=200)
+
+
+class OpenStoredGameRequest(BaseModel):
+    """Reopen a profile game from its stored moves, without analysing it again."""
+    source_key: str
+
+
+class OpenStoredGameResponse(BaseModel):
+    session_id: str
+
+
+# ── « Find the move » attempts and training (services/training.py) ──
+
+class AttemptRequest(BaseModel):
+    fen: str  # position before the move
+    uci: str
+
+
+class TrainingSummary(BaseModel):
+    total: int     # cards not retired
+    due: int       # reviewed cards due today
+    new: int       # cards never reviewed
+    new_today: int  # new cards a session would show today (daily limit)
+    learning: int  # reviewed, not due today
+    retired: int   # learned: next review was more than training.RETIRE_DAYS away
+    next_due: Optional[str] = None
+
+
+class TrainingCard(BaseModel):
+    source_key: str
+    ply: int
+    kind: str  # 'blunder' | 'mistake' | 'missed'
+    fen: str   # position before the move to find
+    side: str
+    phase: str
+    move: MoveInsight  # the move played in the game
+    previous_uci: Optional[str] = None  # the opponent's move that led to the position
+    win_before: float
+    win_after: float
+    opponent: Optional[str] = None
+    played_at: Optional[str] = None
+    time_control: Optional[str] = None  # formatted for display
+    opening: Optional[str] = None
+    is_new: bool
+    reviews: int
+    due: Optional[str] = None
+
+
+class TrainingSession(BaseModel):
+    cards: List[TrainingCard]
+    summary: TrainingSummary
+
+
+class ReviewRequest(BaseModel):
+    source_key: str
+    ply: int
+    rating: str  # 'again' | 'hard' | 'good' | 'easy'
+
+
+class ReviewResponse(BaseModel):
+    due: Optional[str] = None
+    interval_days: float
+    retired: bool
+    summary: TrainingSummary
 
 
 
@@ -309,6 +423,23 @@ class PhaseStat(BaseModel):
     mistakes_per_100: Optional[float] = None
 
 
+class TimeStats(BaseModel):
+    """The owner's time management over the games with clock data (services/clock.py)."""
+    games: int
+    moves: int
+    average_move_time: Optional[float] = None  # seconds
+    opening_share: Optional[float] = None      # % of the base time spent in the opening
+    trouble_games: int                         # games where the owner got into time trouble
+    trouble_moves: int
+    trouble_errors_per_100: Optional[float] = None
+    normal_errors_per_100: Optional[float] = None  # errors per 100 moves out of time trouble
+    trouble_error_share: Optional[float] = None    # % of the errors made in time trouble
+    only_moves: int
+    only_moves_fast_share: Optional[float] = None  # % of them played fast
+    fast_miss_rate: Optional[float] = None         # % missed when played fast
+    slow_miss_rate: Optional[float] = None         # % missed when given time
+
+
 class Situations(BaseModel):
     critical: Optional[float] = None  # accuracy in critical positions
     ahead: Optional[float] = None     # when better (eval > +0.5)
@@ -363,6 +494,7 @@ class ProfileStatsResponse(BaseModel):
     openings_black: List[GroupStat]
     opponents: OpponentStats
     streaks: Streaks
+    time: TimeStats
 
 
 # ── Persisted profile schema — source of truth for user_profiles/web/<slug>.json ──
@@ -403,6 +535,10 @@ class GameRecord(BaseModel):
     black_stats: Optional[Dict[str, Any]] = None
     white_phases: Optional[Dict[str, Any]] = None
     black_phases: Optional[Dict[str, Any]] = None
+    # Since the clock is read: each side's time summary (services/clock.py), when
+    # the PGN had clock comments. The moves themselves are in the move store.
+    white_time: Optional[Dict[str, Any]] = None
+    black_time: Optional[Dict[str, Any]] = None
     pgn: Optional[str] = None
 
 

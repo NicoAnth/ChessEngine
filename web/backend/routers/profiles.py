@@ -13,11 +13,13 @@ from typing import Any, Dict, List, Optional
 from ..schemas import (
     ProfileSummary, CreateProfileRequest, ProfileDetailsResponse,
     LinkChessComRequest, LinkLichessRequest, ExternalGame, SyncRequest, ProfileStatsResponse,
+    OpenStoredGameRequest, OpenStoredGameResponse,
 )
 from ..managers.engine_manager import EngineManager
+from ..managers.game_manager import game_manager
 from ..managers.profile_manager import format_time_control, profile_manager
 from ..services.chesscom import ChessComService
-from ..services.importer import sse
+from ..services.importer import restore_stored_game, sse
 from ..services.lichess import LichessService
 from ..services.online import ExternalServiceError
 from ..services.profile_stats import CADENCE_LABEL, PLATFORM_LABEL, profile_stats
@@ -84,6 +86,21 @@ def get_profile_stats(
     if platform and platform not in PLATFORM_LABEL:
         raise HTTPException(status_code=400, detail=f"Unknown platform '{platform}'")
     return profile_stats(profile, days=days, cadence=cadence, platform=platform)
+
+@router.post("/profiles/{username}/games/open", response_model=OpenStoredGameResponse)
+def open_stored_game(username: str, request: OpenStoredGameRequest):
+    """A new session holding a profile game rebuilt from its stored moves: it opens
+    at once, without analysing the game again (only games whose moves are stored)."""
+    _profile_or_404(username)
+    stored = profile_manager.moves.load_game(username, request.source_key)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="Les coups de cette partie ne sont pas enregistrés")
+    session_id = game_manager.create_game()
+    try:
+        restore_stored_game(game_manager.get_session(session_id), stored)
+    except ValueError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"session_id": session_id}
 
 @router.put("/profiles/{username}/link/chesscom", response_model=Dict[str, str])
 def link_chesscom_profile(username: str, request: LinkChessComRequest):

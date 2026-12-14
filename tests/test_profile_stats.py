@@ -98,3 +98,22 @@ def test_stats_route(tmp_path, monkeypatch):
     assert body["results"]["games"] == 0 and body["trend"] == [] and body["days"] == 30
     assert client.get("/api/profiles/local/stats", params={"cadence": "turbo"}).status_code == 400
     assert client.get("/api/profiles/nobody/stats").status_code == 404
+
+
+def _time(moves, total, trouble_moves, trouble_errors, errors, only, fast, missed, fast_missed, opening=6.0):
+    return {"base": 60.0, "increment": 0.0, "moves": moves, "total": total, "average": total / moves,
+            "opening": opening, "trouble_moves": trouble_moves, "trouble_errors": trouble_errors, "errors": errors,
+            "only_moves": only, "only_moves_fast": fast, "only_moves_missed": missed, "only_moves_fast_missed": fast_missed}
+
+
+def test_time_management_adds_up_the_clock_summaries():
+    games = [dict(_game(1, True, "1-0", 80.0), white_time=_time(20, 50.0, 5, 2, 3, 4, 2, 2, 2)),
+             dict(_game(2, False, "0-1", 70.0), black_time=_time(30, 54.0, 0, 0, 1, 2, 0, 0, 0, opening=12.0)),
+             _game(3, True, "1-0", 75.0)]  # no clock data
+    t = profile_stats({"username": "local", "lichess_username": "Me", "games": games}, now=NOW)["time"]
+    assert (t["games"], t["moves"], t["average_move_time"]) == (2, 50, round(104 / 50, 1))
+    assert t["opening_share"] == 15.0  # 6 s then 12 s of a 60 s base: 10 % and 20 %
+    assert (t["trouble_games"], t["trouble_moves"], t["trouble_errors_per_100"]) == (1, 5, 40.0)
+    assert t["normal_errors_per_100"] == round(100 * 2 / 45, 1) and t["trouble_error_share"] == 50.0
+    assert (t["only_moves"], t["only_moves_fast_share"], t["fast_miss_rate"], t["slow_miss_rate"]) == (6, 33.3, 100.0, 0.0)
+    assert profile_stats(PROFILE, now=NOW)["time"]["games"] == 0
