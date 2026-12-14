@@ -18,6 +18,17 @@ if (-not (Test-Path $python)) {
     exit 1
 }
 
+# Dependances Python : (re)installe si requirements.txt est plus recent que la derniere
+# installation (ex. apres un git pull qui ajoute un paquet).
+$requirements = Join-Path $root "web\backend\requirements.txt"
+$pipStamp = Join-Path $root "venv\.requirements-installed"
+if (-not (Test-Path $pipStamp) -or (Get-Item $requirements).LastWriteTime -gt (Get-Item $pipStamp).LastWriteTime) {
+    Write-Host "Installation des dependances Python..." -ForegroundColor Cyan
+    & $python -m pip install --quiet --disable-pip-version-check -r $requirements
+    if ($LASTEXITCODE -ne 0) { Write-Error "pip install a echoue"; exit 1 }
+    Set-Content -Path $pipStamp -Value (Get-Date -Format o)
+}
+
 # Dependances du frontend : (re)installe si package-lock.json est plus recent que la
 # derniere installation (ex. apres un git pull qui ajoute un paquet).
 $frontend = Join-Path $root "web\frontend"

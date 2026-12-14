@@ -14,7 +14,7 @@ logging.basicConfig(
 # the package uses relative imports, so running this file as a script cannot work.
 from .config import PROJECT_ROOT
 from .managers.engine_manager import EngineManager
-from .routers import game, profiles, engine
+from .routers import game, profiles, engine, training
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -45,6 +45,7 @@ API_PREFIX = "/api"
 app.include_router(game.router, prefix=API_PREFIX)
 app.include_router(profiles.router, prefix=API_PREFIX)
 app.include_router(engine.router, prefix=API_PREFIX)
+app.include_router(training.router, prefix=API_PREFIX)
 
 
 @app.get(f"{API_PREFIX}/health")

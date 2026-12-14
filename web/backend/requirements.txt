@@ -4,3 +4,4 @@ uvicorn==0.40.0
 pydantic==2.12.5
 chess==1.10.0       # python-chess (l'ancien nom "python-chess" n'est plus qu'un paquet de transition)
 requests==2.32.4    # requis par services/chesscom.py et services/lichess.py
+fsrs==6.3.4         # répétition espacée de l'onglet Entraînement (services/training.py)
