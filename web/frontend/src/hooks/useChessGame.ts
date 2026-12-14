@@ -17,6 +17,16 @@ const EMPTY_INSIGHTS: GameInsights = {
   eval_chart: [],
   difficulty: null,
   key_moments: { all: [], white: [], black: [] },
+  report: {
+    story: {
+      plies: 0, segments: [], share: { white: 0, equal: 0, black: 0 }, best: { white: null, black: null },
+      decided_at: null, winner: null, termination: null, comeback: false, against_eval: false, slipped: [],
+    },
+    opening: { book_until_ply: 0, end_ply: 0 },
+    phases: { white: [], black: [] },
+    errors: [],
+    cadence: 'unknown',
+  },
 };
 
 /** PGN headers → the banner's GameInfo (null when there is nothing to show). */
@@ -332,6 +342,7 @@ export function useChessGame({ profileUsername, onProfileDataChanged }: Options)
     evalChart: insights.eval_chart,
     difficulty: insights.difficulty,
     keyMoments: insights.key_moments,
+    report: insights.report,
     whiteTime: insights.white_time ?? null,
     blackTime: insights.black_time ?? null,
     initialFen: insights.initial_fen,

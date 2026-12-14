@@ -71,7 +71,8 @@ function App() {
         <AnalysisView game={game} onOpenReport={() => setTab('report')} />
       </div>
       <div hidden={tab !== 'report'} className="flex flex-1 flex-col">
-        <ReportView game={game} ownerNames={ownerNames} onOpenPly={openPly} onBackToAnalysis={() => setTab('analysis')} />
+        <ReportView game={game} ownerNames={ownerNames} onOpenPly={openPly} onBackToAnalysis={() => setTab('analysis')}
+          profile={profile ? { username: profile.username, updatedAt: profile.updated_at } : null} />
       </div>
       <div hidden={tab !== 'training'} className="flex flex-1 flex-col">
         <TrainingView profiles={profiles} active={tab === 'training'}

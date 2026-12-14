@@ -1,26 +1,38 @@
 /**
- * « Rapport » tab: the game's key moments first, each one to solve on the board
- * (components/report/KeyMoments), then the whole game at a glance — eval chart,
- * accuracy of each side, the detailed indicators, the move classification counts
- * side by side, the clock when the PGN had one, and the game's difficulty.
- * Clicking the chart opens that move in « Analyse ».
+ * « Rapport » tab, from the story to the details:
+ *   1. the game told in a few sentences and the share of the game each side was
+ *      better (components/report/GameSummary, facts from services/game_report.py);
+ *   2. the key moments, each one to solve on the board (KeyMoments);
+ *   3. the eval chart and, with clock times, the clock chart (ClockChart);
+ *   4. accuracy and difficulty, then the owner's figures against their usual ones
+ *      in the same cadence (VersusAverages);
+ *   5. play phase by phase, every error of the game (ErrorList), the indicators,
+ *      the classification counts and the clock, side by side.
+ * Clicking the charts or an error opens that move in « Analyse ».
  */
 import type { ChessGame } from '../hooks/useChessGame';
 import { CLASSIFICATION_ORDER } from '../lib/classifications';
 import {
-  accuracySummary, formatAccuracy, formatClock, formatDuration, gameMetaLine, playerName, playerWithSide, type Side,
+  accuracySummary, formatAccuracy, formatClock, formatDuration, formatStat, gameMetaLine, phaseErrorMarks, phaseErrors,
+  playerName, playerWithSide, type Side,
 } from '../lib/display';
-import type { SideStats, TimeSummary } from '../lib/types';
+import type { PhasePlay, SideStats, TimeSummary } from '../lib/types';
 import ClassificationIcon from '../components/ClassificationIcon';
 import { EvalChart } from '../components/analysis/EvalChart';
 import { EmptyText, Page, Section, Zone } from '../components/Page';
+import { ClockChart } from '../components/report/ClockChart';
 import { ComparisonTable, type ComparisonRow } from '../components/report/ComparisonTable';
+import { ErrorList } from '../components/report/ErrorList';
+import { GameSummary } from '../components/report/GameSummary';
 import { KeyMoments } from '../components/report/KeyMoments';
+import { VersusAverages } from '../components/report/VersusAverages';
 
 type Props = {
   game: ChessGame;
   /** Names of the active profile (lower case): its moves come first in the key moments. */
   ownerNames: string[];
+  /** The active profile, to compare the game with its usual figures. */
+  profile: { username: string; updatedAt?: string } | null;
   /** Show this ply in the « Analyse » tab. */
   onOpenPly: (ply: number) => void;
   onBackToAnalysis: () => void;
@@ -59,6 +71,30 @@ const CLOCK_ROWS: { key: string; label: string; hint: string; value: (t: TimeSum
   { key: 'final', label: 'Pendule au dernier coup', hint: 'Temps restant après le dernier coup du camp.', value: (t) => (typeof t.final_clock === 'number' ? formatClock(t.final_clock) : '—') },
 ];
 
+const PHASES: { phase: PhasePlay['phase']; label: string }[] = [
+  { phase: 'opening', label: 'Ouverture' }, { phase: 'middlegame', label: 'Milieu de partie' }, { phase: 'endgame', label: 'Finale' },
+];
+
+/** One side's play in a phase: accuracy, then its errors on a second line. */
+function phaseCell(play?: PhasePlay) {
+  if (!play || !play.moves) return '—';
+  return (
+    <span className="flex flex-col items-end">
+      <span>{formatStat(play.accuracy)}</span>
+      <span className="font-body text-[12px] font-normal" style={{ color: 'var(--muted)' }} title={phaseErrors(play)}>
+        {phaseErrorMarks(play)}
+      </span>
+    </span>
+  );
+}
+
+/** « coups 1 à 9 », the moves both sides played in that phase. */
+function phaseRange(white?: PhasePlay, black?: PhasePlay): string {
+  const firsts = [white?.first_move, black?.first_move].filter((n): n is number => typeof n === 'number');
+  const lasts = [white?.last_move, black?.last_move].filter((n): n is number => typeof n === 'number');
+  return firsts.length ? `Coups ${Math.min(...firsts)} à ${Math.max(...lasts)}.` : 'Pas atteinte dans cette partie.';
+}
+
 /** The side the profile owner played, from the players' names (null when neither is them). */
 function ownerSideOf(white: string | undefined, black: string | undefined, names: string[]): Side | null {
   if (white && names.includes(white.trim().toLowerCase())) return 'White';
@@ -66,7 +102,7 @@ function ownerSideOf(white: string | undefined, black: string | undefined, names
   return null;
 }
 
-export function ReportView({ game, ownerNames, onOpenPly, onBackToAnalysis }: Props) {
+export function ReportView({ game, ownerNames, profile, onOpenPly, onBackToAnalysis }: Props) {
   const info = game.gameInfo;
   const white = playerName(info, 'White');
   const black = playerName(info, 'Black');
@@ -78,7 +114,10 @@ export function ReportView({ game, ownerNames, onOpenPly, onBackToAnalysis }: Pr
   if (game.moveInsights.length === 0) {
     return (
       <Page title="Rapport de partie">
-        <EmptyText>Le rapport se remplit dès qu'une partie est jouée ou importée : courbe d'évaluation, précision, erreurs et difficulté.</EmptyText>
+        <EmptyText>
+          Le rapport se remplit dès qu'une partie est jouée ou importée : le fil de la partie, ses moments clés à rejouer,
+          la précision phase par phase, toutes les erreurs et la pendule.
+        </EmptyText>
         <div><button type="button" className="btn btn-text" onClick={onBackToAnalysis}>Retour à l'analyse</button></div>
       </Page>
     );
@@ -102,6 +141,14 @@ export function ReportView({ game, ownerNames, onOpenPly, onBackToAnalysis }: Pr
       black: game.blackTime ? r.value(game.blackTime) : '—',
     }))
     : [];
+  const report = game.report;
+  const phaseRows: ComparisonRow[] = PHASES.map(({ phase, label }) => {
+    const w = report.phases.white.find((p) => p.phase === phase);
+    const b = report.phases.black.find((p) => p.phase === phase);
+    return { key: phase, label, hint: phaseRange(w, b), white: phaseCell(w), black: phaseCell(b) };
+  }).filter((row) => row.white !== '—' || row.black !== '—');
+  const ownerSide = ownerSideOf(info?.white, info?.black, ownerNames);
+  const ownerTime = ownerSide === 'White' ? game.whiteTime : ownerSide === 'Black' ? game.blackTime : null;
   const classificationRows: ComparisonRow[] = CLASSIFICATION_ORDER.map((c) => ({
     key: c,
     label: c,
@@ -112,11 +159,13 @@ export function ReportView({ game, ownerNames, onOpenPly, onBackToAnalysis }: Pr
 
   return (
     <Page eyebrow={gameMetaLine(info) || 'Partie libre'} title={title} subtitle={opening}>
+      <GameSummary report={report} moves={game.moveInsights} />
+
       <KeyMoments
         initialFen={game.initialFen}
         moves={game.moveInsights}
         moments={game.keyMoments}
-        ownerSide={ownerSideOf(info?.white, info?.black, ownerNames)}
+        ownerSide={ownerSide}
         onOpenPly={onOpenPly}
       />
 
@@ -127,6 +176,7 @@ export function ReportView({ game, ownerNames, onOpenPly, onBackToAnalysis }: Pr
         onSelectPly={onOpenPly}
         height={200}
       />
+      <ClockChart moves={game.moveInsights} base={game.whiteTime?.base ?? game.blackTime?.base} />
 
       <Zone>
         <Section label="Précision">
@@ -153,7 +203,24 @@ export function ReportView({ game, ownerNames, onOpenPly, onBackToAnalysis }: Pr
         </Section>
       </Zone>
 
+      {ownerSide && profile && (
+        <VersusAverages
+          username={profile.username}
+          version={profile.updatedAt}
+          cadence={report.cadence}
+          stats={stats[ownerSide]}
+          time={ownerTime}
+          phases={report.phases[ownerSide === 'White' ? 'white' : 'black']}
+        />
+      )}
+
       <div className="grid gap-x-12 gap-y-10" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))' }}>
+        {phaseRows.length > 0 && (
+          <Section label="Phases de jeu">
+            <ComparisonTable whiteName={white} blackName={black} rows={phaseRows} />
+          </Section>
+        )}
+        <ErrorList errors={report.errors} moves={game.moveInsights} ownerSide={ownerSide} onOpenPly={onOpenPly} />
         <Section label="Indicateurs">
           <ComparisonTable whiteName={white} blackName={black} rows={indicatorRows} />
         </Section>

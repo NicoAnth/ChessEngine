@@ -10,6 +10,12 @@
   letter-spacing: -0.02em;
 }
 
+/* Back to the text font inside a display-font block (e.g. a detail under a figure) */
+.font-body {
+  font-family: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  letter-spacing: normal;
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }

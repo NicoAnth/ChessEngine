@@ -75,6 +75,67 @@ export type KeyMoment = {
 
 export type KeyMoments = { all: KeyMoment[]; white: KeyMoment[]; black: KeyMoment[] };
 
+// ── The Rapport's story of the game (services/game_report.py); chances in % ──
+
+export type AdvantageState = 'white_winning' | 'white' | 'equal' | 'black' | 'black_winning';
+
+export type GameStory = {
+  plies: number;
+  /** Stretches of one state, White's point of view, plies 1-based. */
+  segments: { from_ply: number; to_ply: number; state: AdvantageState }[];
+  /** % of the plies with White better, balanced, Black better. */
+  share: { white: number; equal: number; black: number };
+  /** Each side's best moment: its own winning chances. */
+  best: { white: { ply: number; chance: number } | null; black: { ply: number; chance: number } | null };
+  /** From this ply on, the winner never fell under 70 %. */
+  decided_at: number | null;
+  winner: 'White' | 'Black' | null;
+  termination: 'time' | 'resignation' | 'checkmate' | 'abandoned' | null;
+  /** The winner was under 30 % at some point. */
+  comeback: boolean;
+  /** The winner was worse after the last move (time, resignation in a won position…). */
+  against_eval: boolean;
+  /** A side that was winning (85 %) and did not win. */
+  slipped: { side: 'White' | 'Black'; ply: number; chance: number }[];
+};
+
+export type OpeningFacts = {
+  eco?: string | null;
+  name?: string | null;
+  /** Last move still in the opening book (0 = none). */
+  book_until_ply: number;
+  left_by?: 'White' | 'Black' | null;
+  end_ply: number;
+  /** White's chances when the opening phase is over. */
+  chance_at_end?: number | null;
+};
+
+export type PhasePlay = {
+  phase: 'opening' | 'middlegame' | 'endgame';
+  moves: number;
+  first_move?: number | null;
+  last_move?: number | null;
+  accuracy?: number | null;
+  inaccuracies: number;
+  mistakes: number;
+  blunders: number;
+};
+
+export type GameError = KeyMoment & {
+  /** The opponent's reply was the right one. */
+  punished: boolean;
+  /** Erreur or Grosse erreur (else Imprécision). */
+  serious: boolean;
+};
+
+export type GameReport = {
+  story: GameStory;
+  opening: OpeningFacts;
+  phases: { white: PhasePlay[]; black: PhasePlay[] };
+  errors: GameError[];
+  cadence: CadenceKey;
+};
+
 /** Eval of a position: White-POV pawns as a string (mates: see lib/utils.ts parseEval). */
 export type PositionEval = {
   score: string;
@@ -120,6 +181,7 @@ export type GameInsights = {
   key_moments: KeyMoments;
   white_time?: TimeSummary | null;
   black_time?: TimeSummary | null;
+  report: GameReport;
 };
 
 export type EngineStatusResult = {

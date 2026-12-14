@@ -9,7 +9,7 @@ import {
   NOTABLE_CLASSIFICATIONS,
   countLabel,
 } from './classifications';
-import type { GameInfo, LastOpeningInfo, MoveInsight, SideStats, TrainingCard } from './types';
+import type { GameInfo, GameStory, LastOpeningInfo, MoveInsight, OpeningFacts, PhasePlay, SideStats, TrainingCard } from './types';
 import { MINUS, formatScore, parseEval } from './utils';
 
 export type Side = 'White' | 'Black';
@@ -307,4 +307,131 @@ export function formatInterval(days: number): string {
   if (days < 45) return `dans ${Math.round(days)} jours`;
   const months = Math.round(days / 30);
   return months < 12 ? `dans ${months} mois` : `dans ${Math.round(days / 365)} an${days >= 730 ? 's' : ''}`;
+}
+
+// ── The story of the game (Rapport) ──
+
+/** « 1er », « 12e ». */
+export function ordinal(n: number): string {
+  return n === 1 ? '1er' : `${n}e`;
+}
+
+/** Full move number of a ply (1-based), whatever side started. */
+function moveAt(moves: MoveInsight[], ply: number): string {
+  const move = moves[ply - 1];
+  return move ? moveLabel(move) : `${ply}`;
+}
+
+type AdvantageState = GameStory['segments'][number]['state'];
+
+/** How the game stands, as a sentence start: « la position est équilibrée ». */
+const STATE_PHRASE: Record<AdvantageState, string> = {
+  white_winning: 'les Blancs sont gagnants',
+  white: 'les Blancs ont l’avantage',
+  equal: 'la position est équilibrée',
+  black: 'les Noirs ont l’avantage',
+  black_winning: 'les Noirs sont gagnants',
+};
+
+const STATE_RANK: Record<AdvantageState, number> = { black_winning: -2, black: -1, equal: 0, white: 1, white_winning: 2 };
+
+/** What happens when the game goes from one state to the next. */
+function transition(from: AdvantageState, to: AdvantageState): string {
+  if (to === 'equal') return 'la partie s’équilibre';
+  const side = STATE_RANK[to] > 0 ? 'Blancs' : 'Noirs';
+  const sameSide = Math.sign(STATE_RANK[from]) === Math.sign(STATE_RANK[to]);
+  if (to === 'white_winning' || to === 'black_winning') return `les ${side} deviennent gagnants`;
+  if (sameSide) return `l’avantage des ${side} se réduit`;
+  return STATE_RANK[from] === 0 ? `les ${side} prennent l’avantage` : `les ${side} renversent la situation`;
+}
+
+/** Who is better for White's chances: « la position est équilibrée (52 %) ». */
+function chanceState(chance: number): string {
+  if (chance >= 85) return `les Blancs sont gagnants (${formatChance(chance)})`;
+  if (chance > 60) return `les Blancs sont mieux (${formatChance(chance)} de chances)`;
+  if (chance >= 40) return 'la position est équilibrée';
+  if (chance > 15) return `les Noirs sont mieux (${formatChance(100 - chance)} de chances)`;
+  return `les Noirs sont gagnants (${formatChance(100 - chance)})`;
+}
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The title of the game's story: « Victoire des Noirs, au 24e coup ». */
+export function storyHeadline(story: GameStory, moves: MoveInsight[]): string {
+  if (!story.plies) return 'Partie sans coup analysé';
+  if (!story.winner) return story.slipped.length ? 'Nulle, mais une victoire a filé' : 'Partie nulle ou inachevée';
+  const who = `Victoire des ${SIDE_NAME[story.winner]}`;
+  if (story.comeback) return `${who}, après une remontée`;
+  if (story.against_eval) return `${who}, contre le cours de la partie`;
+  if (story.decided_at) return `${who}, décidée au ${ordinal(moves[story.decided_at - 1]?.move_num ?? 1)} coup`;
+  return who;
+}
+
+/** The game told in a few sentences, from the opening to the end. */
+export function storySentences(story: GameStory, opening: OpeningFacts, moves: MoveInsight[]): string[] {
+  if (!story.plies) return [];
+  const sentences: string[] = [];
+
+  if (opening.name) {
+    const left = opening.left_by && opening.book_until_ply < moves.length
+      ? ` : les ${SIDE_NAME[opening.left_by]} quittent la théorie au ${ordinal(moves[opening.book_until_ply]?.move_num ?? 1)} coup`
+      : '';
+    sentences.push(`${opening.eco ? `${opening.eco} · ` : ''}${opening.name}${left}.`);
+  }
+  if (typeof opening.chance_at_end === 'number' && opening.end_ply > 0 && opening.end_ply < moves.length) {
+    sentences.push(`À la fin de l'ouverture, ${chanceState(opening.chance_at_end)}.`);
+  }
+
+  // The arc: how it starts, then each change of state (four at most).
+  const [first, ...changes] = story.segments;
+  if (changes.length === 0) {
+    sentences.push(`${capitalize(STATE_PHRASE[first.state])} toute la partie.`);
+  } else {
+    const start = first.state === 'equal' ? 'La partie reste d’abord équilibrée' : `D’entrée, ${STATE_PHRASE[first.state]}`;
+    const told = changes.slice(0, 4).map((seg, i) => {
+      const previous = i === 0 ? first.state : changes[i - 1].state;
+      return `au ${ordinal(moves[seg.from_ply - 1]?.move_num ?? 1)} coup, ${transition(previous, seg.state)}`;
+    });
+    const more = changes.length > 4 ? ` La situation change encore ${changes.length - 4} fois ensuite.` : '';
+    sentences.push(`${start} ; ${told.join(' ; ')}.${more}`);
+  }
+
+  for (const slip of story.slipped) {
+    sentences.push(`Les ${SIDE_NAME[slip.side]} ont été gagnants (${formatChance(slip.chance)} après ${moveAt(moves, slip.ply)}) sans gagner la partie.`);
+  }
+  if (story.winner && story.decided_at && !story.against_eval) {
+    sentences.push(`Tout se joue à partir de ${moveAt(moves, story.decided_at)} : les ${SIDE_NAME[story.winner]} ne repasseront plus sous 70 % de chances.`);
+  }
+  if (story.winner && story.comeback) {
+    sentences.push(`Les ${SIDE_NAME[story.winner]} sont pourtant tombés sous 30 % de chances : belle remontée.`);
+  }
+
+  const end = { time: 'au temps', resignation: 'par abandon', checkmate: 'par mat', abandoned: 'par abandon de la partie' };
+  if (story.winner && story.termination) {
+    const against = story.against_eval ? ', alors que leur position était moins bonne' : '';
+    sentences.push(`Les ${SIDE_NAME[story.winner]} gagnent ${end[story.termination]}${against}.`);
+  } else if (story.winner && story.against_eval) {
+    sentences.push(`Les ${SIDE_NAME[story.winner]} gagnent alors que leur position était moins bonne.`);
+  }
+  return sentences;
+}
+
+/** « 2 ?! · 1 ?? » (imprécisions, erreurs, grosses erreurs), « aucune erreur »: short, for a table cell. */
+export function phaseErrorMarks(play: PhasePlay): string {
+  const parts = [
+    play.inaccuracies && `${play.inaccuracies} ?!`,
+    play.mistakes && `${play.mistakes} ?`,
+    play.blunders && `${play.blunders} ??`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'aucune erreur';
+}
+
+/** « 1 imprécision · 1 grosse erreur », « aucune erreur ». */
+export function phaseErrors(play: PhasePlay): string {
+  const parts = [
+    play.inaccuracies && countLabel(Classification.INACCURACY, play.inaccuracies),
+    play.mistakes && countLabel(Classification.MISTAKE, play.mistakes),
+    play.blunders && countLabel(Classification.BLUNDER, play.blunders),
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'aucune erreur';
 }

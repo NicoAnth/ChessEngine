@@ -6,23 +6,28 @@ export type ComparisonRow = {
   /** One short line explaining the row, under the label. */
   hint?: string;
   icon?: ReactNode;
-  white: string;
-  black: string;
+  white: ReactNode;
+  black: ReactNode;
 };
 
-/** White vs Black, one row per measure. Rows are separated by space only. */
+/** White vs Black, one row per measure. Rows are separated by space only; a long
+ *  player name is cut in the header (the full name is its tooltip). */
 export function ComparisonTable({ whiteName, blackName, rows }: {
   whiteName: string;
   blackName: string;
   rows: ComparisonRow[];
 }) {
   return (
-    <table className="w-full border-collapse">
+    <table className="w-full table-fixed border-collapse">
       <thead>
         <tr>
           <th className="section-label pb-2 text-left font-medium" scope="col"><span className="sr-only">Mesure</span></th>
-          <th className="section-label w-[22%] pb-2 text-right font-medium" scope="col">{whiteName}</th>
-          <th className="section-label w-[22%] pb-2 text-right font-medium" scope="col">{blackName}</th>
+          <th className="section-label w-[24%] pb-2 pl-3 text-right font-medium" scope="col" title={whiteName}>
+            <span className="block truncate">{whiteName}</span>
+          </th>
+          <th className="section-label w-[24%] pb-2 pl-3 text-right font-medium" scope="col" title={blackName}>
+            <span className="block truncate">{blackName}</span>
+          </th>
         </tr>
       </thead>
       <tbody>
