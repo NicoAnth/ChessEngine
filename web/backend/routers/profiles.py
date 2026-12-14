@@ -1,5 +1,5 @@
 """
-Profile CRUD + Chess.com / Lichess linking.
+Profile CRUD, Chess.com / Lichess linking and profile sync.
 
 ⚠️ These endpoints are UNAUTHENTICATED: anyone who can reach the API can list,
 read or DELETE any profile. This is only acceptable because the backend is meant
@@ -7,17 +7,40 @@ to run on localhost for a single user (it binds 127.0.0.1). Do NOT expose it to
 the network without adding authentication and per-user scoping.
 """
 from fastapi import APIRouter, HTTPException
-from typing import List, Dict
+from fastapi.responses import StreamingResponse
+from typing import Any, Dict, List
 
 from ..schemas import (
     ProfileSummary, CreateProfileRequest, ProfileDetailsResponse,
-    LinkChessComRequest, LinkLichessRequest, ExternalGame
+    LinkChessComRequest, LinkLichessRequest, ExternalGame, SyncRequest,
 )
-from ..managers.profile_manager import profile_manager
+from ..managers.engine_manager import EngineManager
+from ..managers.profile_manager import format_time_control, profile_manager
 from ..services.chesscom import ChessComService
+from ..services.importer import sse
 from ..services.lichess import LichessService
+from ..services.online import ExternalServiceError
+from ..services.profile_sync import run_sync, sync_registry
 
 router = APIRouter()
+
+
+def _profile_or_404(username: str) -> Dict[str, Any]:
+    profile = profile_manager.get_profile(username)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Local profile not found")
+    return profile
+
+
+def _for_display(username: str, games: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Online games as the « Parties » list shows them: readable time control, and
+    whether the profile already has each one."""
+    known = profile_manager.known_source_keys(username)
+    for game in games:
+        game["analysed"] = game.get("source_key") in known
+        game["time_control"] = format_time_control(game.get("time_control"))
+    return games
+
 
 @router.get("/profiles", response_model=List[ProfileSummary])
 def list_profiles():
@@ -45,56 +68,71 @@ def get_profile(username: str):
 
 @router.put("/profiles/{username}/link/chesscom", response_model=Dict[str, str])
 def link_chesscom_profile(username: str, request: LinkChessComRequest):
-    # Verify profile exists
-    profile = profile_manager.get_profile_with_stats(username)
-    if not profile:
-        raise HTTPException(status_code=404, detail="Local profile not found")
-
-    # Verify Chess.com user exists
+    _profile_or_404(username)
     if not ChessComService.validate_user(request.chesscom_username):
         raise HTTPException(status_code=400, detail=f"Chess.com user '{request.chesscom_username}' not found")
-
-    # Save link
     profile_manager.update_profile(username, {"chesscom_username": request.chesscom_username})
     return {"message": f"Successfully linked Chess.com user '{request.chesscom_username}'"}
 
 @router.get("/profiles/{username}/chesscom/games", response_model=List[ExternalGame])
 def get_chesscom_games(username: str, limit: int = 50):
-    profile_data = profile_manager.get_profile_with_stats(username)
-    if not profile_data:
-        raise HTTPException(status_code=404, detail="Local profile not found")
-        
-    chesscom_user = profile_data["profile"].get("chesscom_username")
-    if not chesscom_user:
+    account = _profile_or_404(username).get("chesscom_username")
+    if not account:
         raise HTTPException(status_code=400, detail="Profile is not linked to Chess.com")
-
-    games = ChessComService.get_recent_games(chesscom_user, limit=limit)
-    return games
+    try:
+        games = ChessComService.get_recent_games(account, limit=limit)
+    except ExternalServiceError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return _for_display(username, games)
 
 @router.put("/profiles/{username}/link/lichess", response_model=Dict[str, str])
 def link_lichess_profile(username: str, request: LinkLichessRequest):
-    # Verify profile exists
-    profile = profile_manager.get_profile_with_stats(username)
-    if not profile:
-        raise HTTPException(status_code=404, detail="Local profile not found")
-
-    # Verify Lichess user exists
+    _profile_or_404(username)
     if not LichessService.validate_user(request.lichess_username):
         raise HTTPException(status_code=400, detail=f"Lichess user '{request.lichess_username}' not found")
-
-    # Save link
     profile_manager.update_profile(username, {"lichess_username": request.lichess_username})
     return {"message": f"Successfully linked Lichess user '{request.lichess_username}'"}
 
 @router.get("/profiles/{username}/lichess/games", response_model=List[ExternalGame])
 def get_lichess_games(username: str, limit: int = 50):
-    profile_data = profile_manager.get_profile_with_stats(username)
-    if not profile_data:
-        raise HTTPException(status_code=404, detail="Local profile not found")
-        
-    lichess_user = profile_data["profile"].get("lichess_username")
-    if not lichess_user:
+    account = _profile_or_404(username).get("lichess_username")
+    if not account:
         raise HTTPException(status_code=400, detail="Profile is not linked to Lichess")
+    try:
+        games = LichessService.get_recent_games(account, limit=limit)
+    except ExternalServiceError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return _for_display(username, games)
 
-    games = LichessService.get_recent_games(lichess_user, limit=limit)
-    return games
+
+# ── Sync: analyse the linked accounts' games the profile does not have yet ──
+
+@router.post("/profiles/{username}/sync/stream")
+def sync_profile_stream(username: str, request: SyncRequest):
+    """Stream a profile sync as Server-Sent Events (see services/profile_sync.run_sync
+    for the events). Starting a sync stops the one already running for the profile."""
+    profile = _profile_or_404(username)
+    if not profile.get("chesscom_username") and not profile.get("lichess_username"):
+        raise HTTPException(status_code=400, detail="Profile has no linked Chess.com or Lichess account")
+    pool = EngineManager.get_pool()
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Moteur Stockfish indisponible : synchronisation impossible")
+    stop = sync_registry.start(username)
+
+    def event_stream():
+        try:
+            for event in run_sync(username, request.limit, pool, stop):
+                yield sse(event)
+        finally:
+            sync_registry.finish(username, stop)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+@router.delete("/profiles/{username}/sync")
+def cancel_sync(username: str):
+    """Stop the running sync of the profile (the games already analysed stay)."""
+    return {"cancelled": sync_registry.cancel(username)}
