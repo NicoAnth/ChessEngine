@@ -1,119 +1,117 @@
+"""Chess.com public API: check an account and read its finished games, newest first.
+
+Chess.com stores games in monthly archives (one URL per month, oldest first).
+`iter_games` walks them from the current month backwards, so a caller that needs
+the N latest games stops as soon as it has them, even early in a month.
+Only standard chess is kept (no Chess960, Bughouse…): the analysis needs it.
+"""
 import logging
+from typing import Any, Dict, Iterator, List, Optional
+
 import requests
-from typing import Optional, List, Dict, Any
-from datetime import datetime
+
+from .online import ExternalServiceError, pgn_headers, url_key
 
 logger = logging.getLogger(__name__)
 
+BASE_URL = "https://api.chess.com/pub"
+# Chess.com asks API clients for a descriptive User-Agent.
+HEADERS = {"User-Agent": "Caissa/1.0 (local chess analysis app)"}
+TIMEOUT = 15
 
-class ChessComService:
-    BASE_URL = "https://api.chess.com/pub"
-    # Chess.com requires a descriptive User-Agent
-    HEADERS = {
-        "User-Agent": "ChessEngine-App/1.0 (local development; contact: admin@localhost)"
+# Player result codes that mean the player lost; "win" wins, every other code is a draw
+# (agreed, repetition, stalemate, insufficient, 50move, timevsinsufficient).
+_LOSS_CODES = {"checkmated", "timeout", "resigned", "lose", "abandoned", "bughousepartnerlose"}
+
+
+def map_result(code: Optional[str]) -> str:
+    """A Chess.com player result code as 'win', 'loss' or 'draw'."""
+    code = (code or "").lower()
+    if code == "win":
+        return "win"
+    if code in _LOSS_CODES:
+        return "loss"
+    return "draw"
+
+
+def to_external_game(raw: Dict[str, Any], username: str) -> Optional[Dict[str, Any]]:
+    """An archive entry as an ExternalGame dict, or None if it is not a standard
+    game of `username` with moves."""
+    pgn = raw.get("pgn") or ""
+    if raw.get("rules", "chess") != "chess" or not pgn:
+        return None
+    white, black = raw.get("white") or {}, raw.get("black") or {}
+    me = username.lower()
+    if (white.get("username") or "").lower() == me:
+        color, mine, opponent = "white", white, black
+    elif (black.get("username") or "").lower() == me:
+        color, mine, opponent = "black", black, white
+    else:
+        return None
+    return {
+        "uuid": raw.get("uuid") or str(raw.get("end_time", "")),
+        "source": "chesscom",
+        "source_key": url_key(pgn_headers(pgn)),
+        "url": raw.get("url"),
+        "pgn": pgn,
+        "time_control": raw.get("time_control"),
+        "time_class": raw.get("time_class"),
+        "end_time": int(raw.get("end_time") or 0),
+        "rated": bool(raw.get("rated", False)),
+        "fen": raw.get("fen"),
+        "user_color": color,
+        "user_result": map_result(mine.get("result")),
+        "user_rating": mine.get("rating"),
+        "opponent_username": opponent.get("username") or "?",
+        "opponent_rating": opponent.get("rating"),
     }
 
-    @staticmethod
-    def _map_result(result: str) -> str:
-        """
-        Map Chess.com result codes to our simplified status: 'win', 'loss', 'draw'.
-        Codes: win, checkmated, agreed, repetition, timeout, resigned, stalemate, lose, insufficient, 50move, abandoned, timevsinsufficient
-        """
-        if not result:
-            return "draw"
-        
-        result = result.lower()
-        if result == "win":
-            return "win"
-        # Everything else is a loss or draw depending on context, BUT the result here is from the perspective of the player.
-        # So "checkmated", "resigned", "timeout", "lose", "abandoned" -> loss
-        # "agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient" -> draw
-        
-        if result in ["checkmated", "timeout", "resigned", "lose", "abandoned"]:
-            return "loss"
-        
-        return "draw"
 
-    @classmethod
-    def validate_user(cls, username: str) -> bool:
-        """
-        Check if a user exists on Chess.com
-        """
+def _get_json(url: str) -> Dict[str, Any]:
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+    except requests.RequestException as e:
+        raise ExternalServiceError(f"Chess.com unreachable: {e}") from e
+    if response.status_code != 200:
+        raise ExternalServiceError(f"Chess.com answered HTTP {response.status_code}")
+    return response.json()
+
+
+class ChessComService:
+    @staticmethod
+    def validate_user(username: str) -> bool:
+        """True if the Chess.com account exists."""
         try:
-            url = f"{cls.BASE_URL}/player/{username}"
-            response = requests.get(url, headers=cls.HEADERS, timeout=5)
+            response = requests.get(f"{BASE_URL}/player/{username}", headers=HEADERS, timeout=5)
             return response.status_code == 200
-        except Exception as e:
+        except requests.RequestException as e:
             logger.warning("Chess.com validation error: %s", e)
             return False
 
+    @staticmethod
+    def iter_games(username: str) -> Iterator[Dict[str, Any]]:
+        """Every standard game of the account, newest first (ExternalGame dicts).
+        Raises ExternalServiceError if the archive list cannot be read; a month that
+        fails to load is skipped with a warning."""
+        archives = _get_json(f"{BASE_URL}/player/{username}/games/archives").get("archives", [])
+        for month_url in reversed(archives):
+            try:
+                games = _get_json(month_url).get("games", [])
+            except ExternalServiceError as e:
+                logger.warning("Skipping Chess.com archive %s: %s", month_url, e)
+                continue
+            games.sort(key=lambda g: g.get("end_time", 0), reverse=True)
+            for raw in games:
+                game = to_external_game(raw, username)
+                if game:
+                    yield game
+
     @classmethod
     def get_recent_games(cls, username: str, limit: int = 50) -> List[Dict[str, Any]]:
-        """
-        Fetch recent games from the user's archives.
-        We'll look at the most recent monthly archive first.
-        """
-        try:
-            # 1. Get list of available archives
-            archives_url = f"{cls.BASE_URL}/player/{username}/games/archives"
-            resp = requests.get(archives_url, headers=cls.HEADERS, timeout=5)
-            if resp.status_code != 200:
-                return []
-            
-            data = resp.json()
-            archives = data.get("archives", [])
-            
-            if not archives:
-                return []
-
-            # 2. Fetch games from the last archive (most recent month)
-            # If not enough games, we could go back, but for simplicity let's stick to the latest month first
-            # The archives list is usually chronological.
-            latest_archive_url = archives[-1]
-            
-            games_resp = requests.get(latest_archive_url, headers=cls.HEADERS, timeout=10)
-            if games_resp.status_code != 200:
-                return []
-                
-            games_data = games_resp.json()
-            games = games_data.get("games", [])
-            
-            # Sort by end_time descending
-            games.sort(key=lambda x: x.get("end_time", 0), reverse=True)
-            
-            # 3. Process and simplify
-            processed_games = []
-            for g in games[:limit]:
-                white = g.get("white", {})
-                black = g.get("black", {})
-                
-                # Determine user color and opponent
-                if white.get("username", "").lower() == username.lower():
-                    user_color = "white"
-                    opponent = black
-                    user_result = cls._map_result(white.get("result"))
-                else:
-                    user_color = "black"
-                    opponent = white
-                    user_result = cls._map_result(black.get("result"))
-                    
-                processed_games.append({
-                    "uuid": g.get("uuid", str(g.get("end_time"))), # Fallback ID
-                    "source": "chesscom",
-                    "url": g.get("url"),
-                    "pgn": g.get("pgn"),
-                    "time_control": g.get("time_control"),
-                    "end_time": g.get("end_time"), # Unix timestamp
-                    "rated": g.get("rated", False),
-                    "fen": g.get("fen"),
-                    "user_color": user_color,
-                    "user_result": user_result,
-                    "opponent_username": opponent.get("username"),
-                    "opponent_rating": opponent.get("rating"),
-                })
-                
-            return processed_games
-
-        except Exception as e:
-            logger.warning("Error fetching Chess.com games: %s", e)
-            return []
+        """The `limit` latest standard games, across as many months as needed."""
+        games: List[Dict[str, Any]] = []
+        for game in cls.iter_games(username):
+            games.append(game)
+            if len(games) >= limit:
+                break
+        return games

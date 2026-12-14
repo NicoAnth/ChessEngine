@@ -1,224 +1,123 @@
-import logging
-import requests
+"""Lichess API: check an account and read its finished games, newest first.
+
+The game export streams NDJSON (about 25 games per second without a token), so
+`iter_games` yields games as they arrive and the caller can stop early. The PGN
+is the one Lichess writes itself (`pgnInJson`), with every header: its [Site]
+gives the same identity as a PGN file downloaded from Lichess.
+Only standard games that were actually played are kept.
+"""
 import json
-from typing import Optional, List, Dict, Any
-from datetime import datetime, timezone
+import logging
+from typing import Any, Dict, Iterator, List, Optional
+
+import requests
+
+from .online import ExternalServiceError, pgn_headers, url_key
 
 logger = logging.getLogger(__name__)
 
+BASE_URL = "https://lichess.org/api"
+HEADERS = {"User-Agent": "Caissa/1.0 (local chess analysis app)"}
+# Connect timeout, then the longest wait between two streamed games.
+TIMEOUT = (10, 30)
+# Statuses of games that never really started: nothing to analyse.
+_NOT_PLAYED = {"created", "started", "aborted", "noStart", "unknownFinish"}
 
-class LichessService:
-    BASE_URL = "https://lichess.org/api"
-    # Lichess requires a descriptive User-Agent
-    HEADERS = {
-        "User-Agent": "ChessEngine-App/1.0 (local development)"
+
+def _speed_time_control(game: Dict[str, Any]) -> str:
+    clock = game.get("clock") or {}
+    initial, increment = int(clock.get("initial") or 0), int(clock.get("increment") or 0)
+    if initial or increment:
+        return f"{initial}+{increment}"
+    days = game.get("daysPerTurn")
+    return f"1/{int(days) * 86400}" if days else (game.get("speed") or "?")
+
+
+def to_external_game(game: Dict[str, Any], username: str) -> Optional[Dict[str, Any]]:
+    """An exported game as an ExternalGame dict, or None if it is not a played
+    standard game of `username`."""
+    pgn = game.get("pgn") or ""
+    if game.get("variant", "standard") != "standard" or game.get("status") in _NOT_PLAYED or not pgn:
+        return None
+    players = game.get("players") or {}
+    me = username.lower()
+
+    def is_me(side: Dict[str, Any]) -> bool:
+        user = side.get("user") or {}
+        return me in ((user.get("id") or "").lower(), (user.get("name") or "").lower())
+
+    if is_me(players.get("white") or {}):
+        color, mine, opponent = "white", players.get("white") or {}, players.get("black") or {}
+    elif is_me(players.get("black") or {}):
+        color, mine, opponent = "black", players.get("black") or {}, players.get("white") or {}
+    else:
+        return None
+
+    winner = game.get("winner")
+    result = "draw" if not winner else ("win" if winner == color else "loss")
+    opponent_user = opponent.get("user") or {}
+    opponent_name = opponent_user.get("name") or (
+        f"Stockfish niveau {opponent['aiLevel']}" if opponent.get("aiLevel") else "Anonyme")
+    return {
+        "uuid": game.get("id", ""),
+        "source": "lichess",
+        "source_key": url_key(pgn_headers(pgn)),
+        "url": f"https://lichess.org/{game.get('id', '')}",
+        "pgn": pgn,
+        "time_control": _speed_time_control(game),
+        "time_class": game.get("speed"),
+        "end_time": int(game.get("lastMoveAt") or game.get("createdAt") or 0) // 1000,
+        "rated": bool(game.get("rated", False)),
+        "fen": None,
+        "user_color": color,
+        "user_result": result,
+        "user_rating": mine.get("rating"),
+        "opponent_username": opponent_name,
+        "opponent_rating": opponent.get("rating"),
     }
 
-    @classmethod
-    def validate_user(cls, username: str) -> bool:
-        """
-        Check if a user exists on Lichess
-        """
+
+class LichessService:
+    @staticmethod
+    def validate_user(username: str) -> bool:
+        """True if the Lichess account exists."""
         try:
-            url = f"{cls.BASE_URL}/user/{username}"
-            response = requests.get(url, headers=cls.HEADERS, timeout=5)
+            response = requests.get(f"{BASE_URL}/user/{username}", headers=HEADERS, timeout=5)
             return response.status_code == 200
-        except Exception as e:
+        except requests.RequestException as e:
             logger.warning("Error checking Lichess user: %s", e)
             return False
 
+    @staticmethod
+    def iter_games(username: str, max_games: int) -> Iterator[Dict[str, Any]]:
+        """The account's `max_games` latest finished games, newest first, keeping
+        the played standard ones (ExternalGame dicts). Raises ExternalServiceError
+        if the export cannot be read."""
+        params = {"max": max_games, "pgnInJson": "true", "moves": "true", "tags": "true",
+                  "opening": "true", "clocks": "false", "evals": "false"}
+        try:
+            response = requests.get(f"{BASE_URL}/games/user/{username}", params=params, stream=True,
+                                    headers={**HEADERS, "Accept": "application/x-ndjson"}, timeout=TIMEOUT)
+        except requests.RequestException as e:
+            raise ExternalServiceError(f"Lichess unreachable: {e}") from e
+        with response:
+            if response.status_code != 200:
+                raise ExternalServiceError(f"Lichess answered HTTP {response.status_code}")
+            try:
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    try:
+                        game = to_external_game(json.loads(line), username)
+                    except (ValueError, TypeError, KeyError) as e:
+                        logger.warning("Skipping an unreadable Lichess game: %s", e)
+                        continue
+                    if game:
+                        yield game
+            except requests.RequestException as e:
+                raise ExternalServiceError(f"Lichess stream interrupted: {e}") from e
+
     @classmethod
     def get_recent_games(cls, username: str, limit: int = 50) -> List[Dict[str, Any]]:
-        """
-        Fetch recent games for a Lichess user.
-        Excludes ongoing games.
-        """
-        try:
-            url = f"{cls.BASE_URL}/games/user/{username}"
-            request_headers = {
-                **cls.HEADERS,
-                "Accept": "application/x-ndjson",
-            }
-            params = {
-                "max": limit,
-                "moves": "true",
-                "tags": "true",
-                "opening": "true",
-                "clocks": "true",
-                "evals": "false"
-            }
-            # Lichess returns NDJSON (newline-delimited JSON)
-            # We read full text to let requests handle decompression reliably.
-            response = requests.get(url, headers=request_headers, params=params, timeout=10)
-            
-            if response.status_code != 200:
-                logger.warning("Lichess API error: %s", response.status_code)
-                return []
-
-            games = []
-            # Parse NDJSON line by line
-            for line_str in response.text.splitlines():
-                if not line_str.strip():
-                    continue
-                try:
-                    game_data = json.loads(line_str)
-                    formatted_game = cls._format_game(username, game_data)
-                    if formatted_game:
-                        games.append(formatted_game)
-                except Exception as parse_err:
-                    logger.warning("Error parsing game line: %s", parse_err)
-                    continue
-                        
-            return games
-        except Exception as e:
-            logger.warning("Error fetching Lichess games: %s", e)
-            return []
-
-    @classmethod
-    def _format_game(cls, username: str, game: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """
-        Map Lichess raw data to our frontend simplified model
-        """
-        try:
-            # Check user/players existence
-            players = game.get("players", {})
-            white = players.get("white", {})
-            black = players.get("black", {})
-            
-            white_user = white.get("user", {}) if white.get("user") else {}
-            black_user = black.get("user", {}) if black.get("user") else {}
-
-            white_user_id = white_user.get("id", "").lower()
-            black_user_id = black_user.get("id", "").lower()
-            white_user_name = white_user.get("name", "").lower()
-            black_user_name = black_user.get("name", "").lower()
-            
-            target_user = username.lower()
-            
-            user_color = "unknown"
-            opponent_info = {}
-
-            if white_user_id == target_user or white_user_name == target_user:
-                user_color = "white"
-                opponent_info = black
-            elif black_user_id == target_user or black_user_name == target_user:
-                user_color = "black"
-                opponent_info = white
-            else:
-                white_id_from_game = game.get("players", {}).get("white", {}).get("userId", "").lower()
-                black_id_from_game = game.get("players", {}).get("black", {}).get("userId", "").lower()
-                if white_id_from_game == target_user:
-                    user_color = "white"
-                    opponent_info = black
-                elif black_id_from_game == target_user:
-                    user_color = "black"
-                    opponent_info = white
-                else:
-                    return None
-
-            opponent_user = opponent_info.get("user", {})
-            opponent_username = opponent_user.get("name", "Anonymous")
-            opponent_rating = opponent_info.get("rating", 0)
-
-            # Result
-            winner = game.get("winner") # 'white' or 'black'
-            status = game.get("status") # 'mate', 'resign', 'draw', etc.
-            
-            if status == "draw" or status == "stalemate":
-                user_result = "draw"
-            elif winner == user_color:
-                user_result = "win"
-            elif winner:
-                user_result = "loss"
-            else:
-                user_result = "aborted"
-
-            # Time control
-            clock = game.get("clock", {})
-            initial = int(clock.get("initial", 0) or 0)
-            increment = int(clock.get("increment", 0) or 0)
-            if initial > 0 or increment > 0:
-                time_control = f"{initial}+{increment}"
-            else:
-                time_control = game.get("speed", "unknown")
-
-            # Check if fen is available, otherwise empty
-            fen = game.get("fen", "")
-
-            pgn = game.get("pgn") or cls._build_pgn(game)
-
-            return {
-                "uuid": game.get("id", ""),
-                "source": "lichess",
-                "url": f"https://lichess.org/{game.get('id', '')}",
-                "pgn": pgn,
-                "time_control": time_control,
-                "end_time": (game.get("lastMoveAt", 0) // 1000), 
-                "rated": game.get("rated", False),
-                "fen": fen,
-                "user_color": user_color,
-                "user_result": user_result,
-                "opponent_username": opponent_username,
-                "opponent_rating": opponent_rating
-            }
-        except Exception as e:
-            logger.warning("Format error: %s", e)
-            return None
-
-    @classmethod
-    def _build_pgn(cls, game: Dict[str, Any]) -> str:
-        game_id = game.get("id", "")
-        site = f"https://lichess.org/{game_id}" if game_id else "https://lichess.org"
-
-        players = game.get("players", {})
-        white_user = players.get("white", {}).get("user", {})
-        black_user = players.get("black", {}).get("user", {})
-
-        white_name = white_user.get("name", "White")
-        black_name = black_user.get("name", "Black")
-
-        winner = game.get("winner")
-        status = game.get("status")
-        if winner == "white":
-            result = "1-0"
-        elif winner == "black":
-            result = "0-1"
-        elif status in ("draw", "stalemate"):
-            result = "1/2-1/2"
-        else:
-            result = "*"
-
-        last_move_at = int(game.get("lastMoveAt", 0) or 0)
-        if last_move_at > 0:
-            date_value = datetime.fromtimestamp(last_move_at / 1000, tz=timezone.utc).strftime("%Y.%m.%d")
-        else:
-            date_value = "????.??.??"
-
-        clock = game.get("clock", {})
-        initial = int(clock.get("initial", 0) or 0)
-        increment = int(clock.get("increment", 0) or 0)
-        time_control = f"{initial}+{increment}" if (initial > 0 or increment > 0) else "-"
-
-        headers = [
-            f"[Event \"Lichess Game\"]",
-            f"[Site \"{site}\"]",
-            f"[Date \"{date_value}\"]",
-            f"[Round \"-\"]",
-            f"[White \"{white_name}\"]",
-            f"[Black \"{black_name}\"]",
-            f"[Result \"{result}\"]",
-            f"[TimeControl \"{time_control}\"]",
-        ]
-
-        opening = game.get("opening", {})
-        eco = opening.get("eco")
-        opening_name = opening.get("name")
-        if eco:
-            headers.append(f"[ECO \"{eco}\"]")
-        if opening_name:
-            headers.append(f"[Opening \"{opening_name}\"]")
-
-        moves = (game.get("moves") or "").strip()
-        if moves:
-            return "\n".join(headers) + f"\n\n{moves} {result}\n"
-        return "\n".join(headers) + f"\n\n{result}\n"
+        """The `limit` latest played standard games."""
+        return list(cls.iter_games(username, max_games=limit))[:limit]
