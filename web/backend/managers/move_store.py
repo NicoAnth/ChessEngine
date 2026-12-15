@@ -8,8 +8,9 @@ so the app can reopen a game without analysing it again and find « all my
 blunders » with a query. A game is identified by its source_key (see
 profile_manager.game_key); storing it again replaces its moves.
 
-Tables: `games` (headers, initial position), `moves` (one row per ply) and `cards`
-(the training state of the owner's errors, see services/training.py). Each call
+Tables: `games` (headers, initial position), `moves` (one row per ply), `cards`
+(the training state of the owner's errors, see services/training.py) and
+`reviews` (every training review, to measure progress). Each call
 opens its own connection, so the store can be used from any thread.
 """
 import json
@@ -64,6 +65,12 @@ CREATE TABLE IF NOT EXISTS cards (
     last_rating  TEXT,
     retired      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source_key, ply)
+);
+CREATE TABLE IF NOT EXISTS reviews (
+    source_key  TEXT NOT NULL,
+    ply         INTEGER NOT NULL,
+    reviewed_at TEXT NOT NULL,   -- ISO-8601 UTC
+    rating      TEXT NOT NULL    -- 'again' | 'hard' | 'good' | 'easy'
 );
 """
 
@@ -214,6 +221,27 @@ class MoveStore:
         with self._connect(username) as conn:
             row = conn.execute("SELECT * FROM cards WHERE source_key = ? AND ply = ?", (source_key, ply)).fetchone()
             return dict(row) if row else None
+
+    def log_review(self, username: str, source_key: str, ply: int, reviewed_at: str, rating: str) -> None:
+        with self._connect(username) as conn:
+            conn.execute("INSERT INTO reviews VALUES (?, ?, ?, ?)", (source_key, ply, reviewed_at, rating))
+
+    def review_log(self, username: str) -> List[Dict[str, Any]]:
+        """Every review, oldest first: source_key, ply, reviewed_at, rating."""
+        if not self.exists(username):
+            return []
+        with self._connect(username) as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM reviews ORDER BY reviewed_at")]
+
+    def game_moves(self, username: str) -> Dict[str, List[Dict[str, Any]]]:
+        """Every stored game's move insights, in order, by source_key."""
+        if not self.exists(username):
+            return {}
+        games: Dict[str, List[Dict[str, Any]]] = {}
+        with self._connect(username) as conn:
+            for row in conn.execute("SELECT source_key, insight FROM moves ORDER BY source_key, ply"):
+                games.setdefault(row["source_key"], []).append(json.loads(row["insight"]))
+        return games
 
     def update_card(self, username: str, source_key: str, ply: int, fields: Dict[str, Any]) -> None:
         unknown = set(fields) - set(CARD_FIELDS)

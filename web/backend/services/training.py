@@ -11,6 +11,11 @@ move » cards, reviewed with spaced repetition (FSRS, Anki's scheduler, py-fsrs)
 - A card whose next review is RETIRE_DAYS away or more is learned: it leaves the deck.
 - A session: the cards due today, oldest first, then new cards (newest games
   first, blunders before mistakes), at most NEW_PER_DAY new cards a day.
+- A themed session (`theme`, see services/diagnosis.py): the active cards of one
+  theme (a motif, a situation, a phase), due ones first, then new ones, then the
+  others, at most THEMED_MAX; the daily limit of new cards does not apply.
+- The overview: the deck summary, each theme's figures, the diagnosis (the themes
+  that cost the most), the conversion of winning positions and the progress.
 
 Days are the machine's local days: the server runs on the player's computer.
 """
@@ -22,11 +27,13 @@ from fsrs import Card, Rating, Scheduler
 
 from src.analysis.classifications import Classification
 from ..managers.profile_manager import format_time_control, identities, profile_manager, user_side
+from .diagnosis import card_tags, conversion, diagnosis, progress, theme_stats
 from .key_moments import PUNISHABLE, win_chance
 
 CARD_CLASSIFICATIONS = (Classification.MISTAKE, Classification.BLUNDER)
 NEW_PER_DAY = 10
 SESSION_MAX = 40
+THEMED_MAX = 20
 RETIRE_DAYS = 60
 
 RATINGS = {"again": Rating.Again, "hard": Rating.Hard, "good": Rating.Good, "easy": Rating.Easy}
@@ -70,10 +77,14 @@ def refresh_cards(username: str) -> int:
 
 
 def _owner_cards(username: str) -> List[Dict[str, Any]]:
-    """The owner's cards (their side, decided now), retired ones included."""
+    """The owner's cards (their side, decided now), retired ones included, each with
+    its themes (`tags`, see services/diagnosis.card_tags)."""
     names = identities(profile_manager.get_profile(username) or {})
-    return [row for row in profile_manager.moves.cards(username, CARD_CLASSIFICATIONS)
+    rows = [row for row in profile_manager.moves.cards(username, CARD_CLASSIFICATIONS)
             if user_side(row["white"], row["black"], names) == row["side"]]
+    for row in rows:
+        row["tags"] = card_tags(row)
+    return rows
 
 
 def summarize(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
@@ -118,6 +129,9 @@ def card_view(row: Dict[str, Any]) -> Dict[str, Any]:
         "is_new": not row["fsrs"],
         "reviews": row["reviews"],
         "due": row["due"],
+        "motifs": row["tags"]["motifs"],
+        "situations": row["tags"]["situations"],
+        "themes": row["tags"]["themes"],
     }
 
 
@@ -127,18 +141,43 @@ def _new_order(row: Dict[str, Any]):
     return (row["played_at"] or "", blunder, -row["ply"])
 
 
-def training_session(username: str, now: Optional[datetime] = None,
-                     limit: int = SESSION_MAX) -> Dict[str, Any]:
-    """Today's cards (due ones, then today's new ones) and the deck summary."""
+def training_session(username: str, now: Optional[datetime] = None, theme: Optional[str] = None,
+                     limit: Optional[int] = None) -> Dict[str, Any]:
+    """Today's cards (due ones, then today's new ones) and the deck summary; with a
+    `theme`, that theme's active cards (due, then new, then the soonest due)."""
     now = now or _now()
     refresh_cards(username)
     rows = _owner_cards(username)
     summary = summarize(rows, now)
     _, end = today_bounds(now)
     active = [r for r in rows if not r["retired"]]
+    if theme:
+        active = [r for r in active if theme in r["tags"]["themes"]]
     due = sorted((r for r in active if r["fsrs"] and _parse(r["due"]) < end), key=lambda r: r["due"])
-    new = sorted((r for r in active if not r["fsrs"]), key=_new_order, reverse=True)[:summary["new_today"]]
-    return {"cards": [card_view(r) for r in (due + new)[:limit]], "summary": summary}
+    new = sorted((r for r in active if not r["fsrs"]), key=_new_order, reverse=True)
+    if theme:
+        later = sorted((r for r in active if r["fsrs"] and _parse(r["due"]) >= end), key=lambda r: r["due"])
+        chosen = (due + new + later)[:limit or THEMED_MAX]
+    else:
+        chosen = (due + new[:summary["new_today"]])[:limit or SESSION_MAX]
+    return {"cards": [card_view(r) for r in chosen], "summary": summary, "theme": theme}
+
+
+def training_overview(username: str, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Everything the Entraînement tab shows before a session (schemas.TrainingOverview)."""
+    now = now or _now()
+    refresh_cards(username)
+    rows = _owner_cards(username)
+    log = profile_manager.moves.review_log(username)
+    themes = theme_stats(rows, log)
+    names = identities(profile_manager.get_profile(username) or {})
+    return {
+        "summary": summarize(rows, now),
+        "themes": themes,
+        "diagnosis": diagnosis(themes),
+        "conversion": conversion(profile_manager.moves.game_moves(username), profile_manager.moves.games(username), names),
+        "progress": progress(log, now),
+    }
 
 
 def training_summary(username: str, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -170,6 +209,7 @@ def review_card(username: str, source_key: str, ply: int, rating: str,
         "last_rating": rating,
         "retired": int(retired),
     })
+    profile_manager.moves.log_review(username, source_key, ply, now.isoformat(), rating)
     return {"due": None if retired else card.due.astimezone(timezone.utc).isoformat(),
             "interval_days": interval_days, "retired": retired,
             "summary": summarize(_owner_cards(username), now)}

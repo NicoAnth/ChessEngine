@@ -389,11 +389,60 @@ class TrainingCard(BaseModel):
     is_new: bool
     reviews: int
     due: Optional[str] = None
+    motifs: Dict[str, List[str]]  # 'missed' / 'allowed': src/analysis/motifs.MOTIFS
+    situations: List[str]         # 'convert' | 'defend' | 'punish' | 'time_trouble'
+    themes: List[str]             # 'motif:fork', 'situation:convert', 'phase:endgame'…
 
 
 class TrainingSession(BaseModel):
     cards: List[TrainingCard]
     summary: TrainingSummary
+    theme: Optional[str] = None  # a themed session
+
+
+class ThemeStat(BaseModel):
+    """One theme of the owner's errors (services/diagnosis.theme_stats)."""
+    key: str
+    cards: int
+    active: int
+    retired: int
+    missed: int   # motifs: the player had it and missed it
+    allowed: int  # motifs: the error let the opponent have it
+    lost: float   # winning chances lost by these errors, in points of %
+    average_loss: float
+    reviews: int
+    success: Optional[float] = None  # % of reviews solved at the first try
+
+
+class ConversionStats(BaseModel):
+    winning: int  # games where the owner reached +2 or better
+    converted: int
+    conversion_rate: Optional[float] = None
+    losing: int   # games where the owner fell to −2 or worse
+    saved: int    # … and did not lose
+    save_rate: Optional[float] = None
+
+
+class ProgressDay(BaseModel):
+    date: str
+    reviews: int
+    first_try: int
+
+
+class TrainingProgress(BaseModel):
+    days: List[ProgressDay]  # the last 14 local days, oldest first
+    total: int
+    success_30d: Optional[float] = None
+    reviews_30d: int
+    success_previous_30d: Optional[float] = None
+
+
+class TrainingOverview(BaseModel):
+    summary: TrainingSummary
+    themes: List[ThemeStat]
+    diagnosis: List[str]  # keys of the themes that cost the most
+    conversion: ConversionStats
+    progress: TrainingProgress
 
 
 class ReviewRequest(BaseModel):

@@ -2,15 +2,21 @@
 
 POST /position/attempt judges a move like a game move (services/analysis.py
 judge_attempt): the Rapport's key moments and the Entraînement cards use it.
-The training routes read and review a profile's cards (services/training.py).
+The training routes read a profile's deck (overview, sessions, by theme) and
+review its cards (services/training.py, services/diagnosis.py).
 Unauthenticated, like every route: the backend only listens on 127.0.0.1.
 """
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException
 
 from ..managers.profile_manager import profile_manager
-from ..schemas import AttemptRequest, MoveInsight, ReviewRequest, ReviewResponse, TrainingSession, TrainingSummary
+from ..schemas import (
+    AttemptRequest, MoveInsight, ReviewRequest, ReviewResponse, TrainingOverview, TrainingSession, TrainingSummary,
+)
 from ..services.analysis import judge_attempt
-from ..services.training import review_card, training_session, training_summary
+from ..services.diagnosis import THEME_ORDER
+from ..services.training import review_card, training_overview, training_session, training_summary
 
 router = APIRouter()
 
@@ -38,11 +44,20 @@ def get_training_summary(username: str):
     return training_summary(username)
 
 
-@router.get("/profiles/{username}/training/session", response_model=TrainingSession)
-def get_training_session(username: str):
-    """Today's cards: the due ones, then today's new ones."""
+@router.get("/profiles/{username}/training/overview", response_model=TrainingOverview)
+def get_training_overview(username: str):
+    """The deck, its themes, the diagnosis, the conversion of winning positions, the progress."""
     _require_profile(username)
-    return training_session(username)
+    return training_overview(username)
+
+
+@router.get("/profiles/{username}/training/session", response_model=TrainingSession)
+def get_training_session(username: str, theme: Optional[str] = None):
+    """Today's cards (the due ones, then today's new ones), or one theme's cards."""
+    _require_profile(username)
+    if theme and theme not in THEME_ORDER:
+        raise HTTPException(status_code=400, detail=f"Unknown theme '{theme}'")
+    return training_session(username, theme=theme)
 
 
 @router.post("/profiles/{username}/training/review", response_model=ReviewResponse)

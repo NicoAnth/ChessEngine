@@ -82,3 +82,59 @@ def test_open_a_stored_game_without_engine(profile):
     assert [m["san"] for m in insights["moves"]][-1] == "Qxf7#"
     assert insights["headers"]["White"] == "bob"
     assert client.post("/api/profiles/Local/games/open", json={"source_key": "nope"}).status_code == 404
+
+
+# ── Thèmes, diagnostic, progrès ──
+
+from web.backend.services import diagnosis  # noqa: E402
+
+
+@pytest.fixture
+def mated_profile(tmp_path, monkeypatch):
+    """The scholar's mate, with the refutation of 3...Nf6?? stored: 4.Qxf7#."""
+    monkeypatch.setattr(pm.profile_manager, "directory", tmp_path)
+    pm.profile_manager.create_profile("Local")
+    pm.profile_manager.update_profile("Local", {"chesscom_username": "alice"})
+    evals = [dict(ev) for ev in EVALS]
+    evals[5]["refutation"] = {"uci": ["h5f7"], "san": ["Qxf7#"], "score": -100.0}
+    pm.profile_manager.moves.save_game("Local", KEY, HEADERS, START, evals, played_at="2026-12-10")
+    return "Local"
+
+
+def test_cards_carry_their_motifs_and_themes(mated_profile):
+    card = training.training_session(mated_profile, now=NOW)["cards"][0]
+    assert card["motifs"] == {"missed": [], "allowed": ["mate"]}
+    assert card["themes"] == ["motif:mate", "phase:opening"]
+
+
+def test_themed_session_and_overview(mated_profile):
+    assert [c["ply"] for c in training.training_session(mated_profile, now=NOW, theme="motif:mate")["cards"]] == [6]
+    assert training.training_session(mated_profile, now=NOW, theme="motif:fork")["cards"] == []
+    training.review_card(mated_profile, KEY, 6, "good", now=NOW)
+    overview = training.training_overview(mated_profile, now=NOW)
+    mate = next(t for t in overview["themes"] if t["key"] == "motif:mate")
+    assert (mate["cards"], mate["allowed"], mate["reviews"], mate["success"]) == (1, 1, 1, 100.0)
+    assert overview["diagnosis"] == []  # fewer than 3 cards in any theme
+    assert overview["progress"]["total"] == 1 and overview["progress"]["success_30d"] == 100.0
+    client = TestClient(app)
+    assert client.get("/api/profiles/Local/training/overview").status_code == 200
+    assert client.get("/api/profiles/Local/training/session", params={"theme": "motif:nope"}).status_code == 400
+
+
+def test_diagnosis_names_the_costliest_themes():
+    themes = [{"key": "motif:fork", "cards": 5, "lost": 80.0}, {"key": "phase:middlegame", "cards": 30, "lost": 900.0},
+              {"key": "situation:convert", "cards": 4, "lost": 120.0}, {"key": "motif:pin", "cards": 2, "lost": 300.0},
+              {"key": "motif:quiet", "cards": 20, "lost": 500.0}]
+    assert diagnosis.diagnosis(themes) == ["situation:convert", "motif:fork"]
+
+
+def test_conversion_of_winning_and_losing_positions():
+    def moves(*scores):
+        return [{"side": "White", "score_after": s, "classification": "Bon coup"} for s in scores]
+    games = {"a": moves(0.5, 2.5, 3.0), "b": moves(0.2, 2.1, -4.0), "c": moves(-0.5, -3.0, -1.0)}
+    stored = [{"source_key": "a", "white": "me", "black": "x", "result": "1-0"},
+              {"source_key": "b", "white": "me", "black": "x", "result": "0-1"},
+              {"source_key": "c", "white": "me", "black": "x", "result": "1/2-1/2"}]
+    c = diagnosis.conversion(games, stored, {"me"})
+    assert (c["winning"], c["converted"], c["conversion_rate"]) == (2, 1, 50.0)
+    assert (c["losing"], c["saved"], c["save_rate"]) == (2, 1, 50.0)
