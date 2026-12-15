@@ -17,6 +17,7 @@ import type {
   ReviewRating,
   ReviewResult,
   StatsFilters,
+  TrainingOverview,
   TrainingSession,
   TrainingSummary,
   UndoResult,
@@ -178,7 +179,10 @@ export const api = {
   /** A move tried in a position, judged like a game move (Rapport moments, Entraînement). */
   attempt: (fen: string, uci: string) => request<MoveInsight>('POST', '/position/attempt', { fen, uci }),
   trainingSummary: (username: string) => request<TrainingSummary>('GET', `/profiles/${enc(username)}/training`),
-  trainingSession: (username: string) => request<TrainingSession>('GET', `/profiles/${enc(username)}/training/session`),
+  trainingOverview: (username: string) => request<TrainingOverview>('GET', `/profiles/${enc(username)}/training/overview`),
+  /** Today's cards, or the cards of one theme ('motif:fork', 'situation:convert'…). */
+  trainingSession: (username: string, theme?: string | null) =>
+    request<TrainingSession>('GET', `/profiles/${enc(username)}/training/session${theme ? `?theme=${enc(theme)}` : ''}`),
   reviewCard: (username: string, sourceKey: string, ply: number, rating: ReviewRating) =>
     request<ReviewResult>('POST', `/profiles/${enc(username)}/training/review`, { source_key: sourceKey, ply, rating }),
 };

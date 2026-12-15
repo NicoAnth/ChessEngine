@@ -2,7 +2,8 @@
  * « À vous de jouer »: a position where a move went wrong, to solve on the board.
  * Each try is judged by the backend exactly like a game move (POST /position/attempt):
  * a Meilleur coup, Super coup or Excellent solves it; otherwise the try is
- * explained and the piece goes back. The hint rings the piece to play; the
+ * explained and the piece goes back. The hint first names the motif to look for
+ * (`motifHint`, when the error has one), then rings the piece to play; the
  * solution draws the engine's move and its line, then what the game move allowed.
  *
  * The outcome rates the exercise for the spaced repetition: `good` when found at
@@ -37,6 +38,8 @@ type Props = {
   next?: ReactNode;
   /** Largest board width, in pixels. */
   boardMaxWidth?: number;
+  /** First hint, before the piece: the motif to look for (« Cherchez une fourchette. »). */
+  motifHint?: string;
 };
 
 type Status = 'thinking' | 'checking' | 'solved' | 'shown';
@@ -56,11 +59,14 @@ function tryText(san: string, insight: MoveInsight | null, isGameMove: boolean):
   return `${san} serait ${insight.classification === 'Imprécision' ? 'une imprécision' : insight.classification === 'Erreur' ? 'une erreur' : 'une grosse erreur'}.`;
 }
 
-export function FindTheMove({ fen, side, played, previousUci, context, onFinish, next, boardMaxWidth = 540 }: Props) {
+export function FindTheMove({ fen, side, played, previousUci, context, onFinish, next, boardMaxWidth = 540, motifHint }: Props) {
   const [status, setStatus] = useState<Status>('thinking');
   const [shownFen, setShownFen] = useState(fen);
   const [attempts, setAttempts] = useState<Attempt[]>([]);
-  const [hint, setHint] = useState(false);
+  // 0 = no hint, 1 = the motif (when there is one), 2 = the piece to play.
+  const [hintLevel, setHintLevel] = useState(0);
+  const hint = hintLevel > 0;
+  const pieceShown = hintLevel >= 2 || (hintLevel === 1 && !motifHint);
   const [found, setFound] = useState<MoveInsight | null>(null);
 
   const best = played.lines?.[0] ?? null;
@@ -146,7 +152,7 @@ export function FindTheMove({ fen, side, played, previousUci, context, onFinish,
           orientation={orientation}
           canMove={status === 'thinking'}
           lastMoveUci={over && status === 'solved' && found ? found.uci : status === 'checking' ? null : previousUci}
-          hintSquare={hint && !over && bestUci ? bestUci.slice(0, 2) : null}
+          hintSquare={pieceShown && !over && bestUci ? bestUci.slice(0, 2) : null}
           arrowUci={status === 'shown' ? bestUci : null}
           onMove={tryMove}
         />
@@ -177,7 +183,8 @@ export function FindTheMove({ fen, side, played, previousUci, context, onFinish,
         )}
 
         {status === 'checking' && <p className="m-0 text-[15px]" style={{ color: 'var(--muted)' }} role="status">Stockfish vérifie votre coup…</p>}
-        {hint && !over && <p className="m-0 text-[15px]" style={{ color: 'var(--text-2)' }}>Indice : la pièce à jouer est entourée.</p>}
+        {hint && !over && motifHint && <p className="m-0 text-[15px]" style={{ color: 'var(--text-2)' }}>Indice : {motifHint}</p>}
+        {pieceShown && !over && <p className="m-0 text-[15px]" style={{ color: 'var(--text-2)' }}>Indice : la pièce à jouer est entourée.</p>}
 
         {over && (
           <div className="flex flex-col gap-3" aria-live="polite">
@@ -205,9 +212,10 @@ export function FindTheMove({ fen, side, played, previousUci, context, onFinish,
         <div className="flex flex-wrap items-center gap-2">
           {!over && (
             <>
-              <button type="button" className="btn btn-text" disabled={hint || !bestUci || status !== 'thinking'} onClick={() => setHint(true)}>
+              <button type="button" className="btn btn-text" disabled={pieceShown || !bestUci || status !== 'thinking'}
+                onClick={() => setHintLevel((level) => (motifHint ? level + 1 : 2))}>
                 <Lightbulb {...ICON} />
-                Indice
+                {hint && !pieceShown ? 'Indice suivant' : 'Indice'}
               </button>
               <button type="button" className="btn btn-text" disabled={status !== 'thinking'} onClick={showSolution}>
                 <Eye {...ICON} />

@@ -9,7 +9,9 @@ import {
   NOTABLE_CLASSIFICATIONS,
   countLabel,
 } from './classifications';
-import type { GameInfo, GameStory, LastOpeningInfo, MoveInsight, OpeningFacts, PhasePlay, SideStats, TrainingCard } from './types';
+import type {
+  GameInfo, GameStory, LastOpeningInfo, Motif, MoveInsight, OpeningFacts, PhasePlay, SideStats, Situation, ThemeStat, TrainingCard,
+} from './types';
 import { MINUS, formatScore, parseEval } from './utils';
 
 export type Side = 'White' | 'Black';
@@ -198,7 +200,8 @@ const SHORT_MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
 /** ISO date or instant → « 14 déc. » (« 14 déc. 2025 » another year); '' if unreadable. */
 export function formatShortDate(iso?: string | null, now: Date = new Date()): string {
   if (!iso) return '';
-  const date = new Date(iso.replace(/\./g, '-'));
+  // A PGN date (« 2026.12.14 ») uses dots; an ISO instant may have dots in its seconds.
+  const date = new Date(/^\d{4}\.\d{2}\.\d{2}$/.test(iso) ? iso.replace(/\./g, '-') : iso);
   if (Number.isNaN(date.getTime())) return '';
   const year = date.getFullYear() === now.getFullYear() ? '' : ` ${date.getFullYear()}`;
   return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}${year}`;
@@ -434,4 +437,90 @@ export function phaseErrors(play: PhasePlay): string {
     play.blunders && countLabel(Classification.BLUNDER, play.blunders),
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'aucune erreur';
+}
+
+// ── Training themes (services/diagnosis.py) ──
+
+export const MOTIF_NAME: Record<Motif, string> = {
+  back_rank: 'Mat du couloir',
+  mate: 'Mat',
+  fork: 'Fourchette',
+  skewer: 'Enfilade',
+  pin: 'Clouage',
+  discovered: 'Attaque à la découverte',
+  hanging: 'Pièce en prise',
+  promotion: 'Promotion',
+  material: 'Gain de matériel',
+  quiet: 'Sans tactique',
+};
+
+export const SITUATION_NAME: Record<Situation, string> = {
+  convert: 'Convertir un avantage',
+  defend: 'Défendre une position difficile',
+  punish: 'Punir une erreur adverse',
+  time_trouble: 'Jouer en zeitnot',
+};
+
+const PHASE_NAME: Record<string, string> = { opening: 'Ouverture', middlegame: 'Milieu de partie', endgame: 'Finale' };
+
+/** Name of a theme key: « Fourchette », « Convertir un avantage », « Finale ». */
+export function themeName(key: string): string {
+  const [kind, name] = key.split(':');
+  if (kind === 'motif') return MOTIF_NAME[name as Motif] ?? name;
+  if (kind === 'situation') return SITUATION_NAME[name as Situation] ?? name;
+  return PHASE_NAME[name] ?? name;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
+
+/** The diagnosis line of a theme: what it is about, how often, what it costs. */
+export function themeFinding(theme: ThemeStat): string {
+  const [kind, name] = theme.key.split(':');
+  const cost = `${MINUS}${Math.round(theme.average_loss)} % de chances en moyenne`;
+  if (kind === 'motif') {
+    const parts = [theme.missed && `${theme.missed} ratée${theme.missed > 1 ? 's' : ''}`, theme.allowed && `${theme.allowed} subie${theme.allowed > 1 ? 's' : ''}`]
+      .filter(Boolean).join(', ');
+    if (name === 'quiet') return `${plural(theme.cards, 'erreur')} sans tactique, des coups qui cèdent du terrain : ${cost}.`;
+    return `${plural(theme.cards, 'position')} où « ${MOTIF_NAME[name as Motif].toLowerCase()} » était en jeu${parts ? ` (${parts})` : ''} : ${cost}.`;
+  }
+  if (kind === 'situation') {
+    const what: Record<string, string> = {
+      convert: 'commises alors que vous étiez nettement mieux (+2 ou plus)',
+      defend: 'commises dans une position déjà difficile (−2 ou moins)',
+      punish: 'juste après une erreur adverse que vous n’avez pas punie',
+      time_trouble: 'commises en zeitnot',
+    };
+    return `${plural(theme.cards, 'erreur')} ${what[name] ?? ''} : ${cost}.`;
+  }
+  return `${plural(theme.cards, 'erreur')} en ${(PHASE_NAME[name] ?? name).toLowerCase()} : ${cost}.`;
+}
+
+/** « Réussies du premier coup 3 fois sur 5 », or how to start. */
+export function themeTraining(theme: ThemeStat): string {
+  if (!theme.reviews) return `${plural(theme.active, 'carte')} à travailler, pas encore révisée${theme.active > 1 ? 's' : ''}.`;
+  return `À l'entraînement : ${Math.round(theme.success ?? 0)} % réussies du premier coup · ${plural(theme.retired, 'carte')} acquise${theme.retired > 1 ? 's' : ''}.`;
+}
+
+/** The hint before the piece: « Cherchez une fourchette. » ('' when the error has no motif to find). */
+export function motifHint(card: TrainingCard): string {
+  const motif = card.motifs.missed.find((m) => m !== 'material' && m !== 'quiet');
+  if (!motif) return '';
+  const hints: Partial<Record<Motif, string>> = {
+    back_rank: 'Il y a un mat sur la dernière rangée.',
+    mate: 'Il y a un mat à trouver.',
+    fork: 'Cherchez une fourchette.',
+    skewer: 'Cherchez une enfilade.',
+    pin: 'Cherchez un clouage.',
+    discovered: 'Cherchez une attaque à la découverte.',
+    hanging: 'Une pièce adverse n’est pas défendue.',
+    promotion: 'Pensez à la promotion.',
+  };
+  return hints[motif] ?? '';
+}
+
+/** What the card's move allowed, as a sentence ('' without motif). */
+export function allowedLine(card: TrainingCard): string {
+  const motifs = card.motifs.allowed.filter((m) => m !== 'quiet');
+  if (!motifs.length) return '';
+  return `Le coup joué permettait : ${motifs.map((m) => MOTIF_NAME[m].toLowerCase()).join(', ')}.`;
 }

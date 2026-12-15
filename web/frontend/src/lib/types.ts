@@ -510,9 +510,51 @@ export type TrainingCard = {
   is_new: boolean;
   reviews: number;
   due?: string | null;
+  /** Tactical motifs (src/analysis/motifs.py): in the best line (missed), in the refutation (allowed). */
+  motifs: { missed: Motif[]; allowed: Motif[] };
+  situations: Situation[];
+  /** Theme keys: 'motif:fork', 'situation:convert', 'phase:endgame'… */
+  themes: string[];
 };
 
-export type TrainingSession = { cards: TrainingCard[]; summary: TrainingSummary };
+export type Motif = 'back_rank' | 'mate' | 'fork' | 'skewer' | 'pin' | 'discovered' | 'hanging' | 'promotion' | 'material' | 'quiet';
+export type Situation = 'convert' | 'defend' | 'punish' | 'time_trouble';
+
+export type TrainingSession = { cards: TrainingCard[]; summary: TrainingSummary; theme?: string | null };
+
+/** One theme of the owner's errors (services/diagnosis.py theme_stats). */
+export type ThemeStat = {
+  key: string;
+  cards: number;
+  active: number;
+  retired: number;
+  missed: number;
+  allowed: number;
+  /** Winning chances lost by these errors, in points of %. */
+  lost: number;
+  average_loss: number;
+  reviews: number;
+  /** % of reviews solved at the first try (null before any review). */
+  success: number | null;
+};
+
+export type TrainingOverview = {
+  summary: TrainingSummary;
+  themes: ThemeStat[];
+  /** Keys of the themes that cost the most. */
+  diagnosis: string[];
+  conversion: {
+    winning: number; converted: number; conversion_rate: number | null;
+    losing: number; saved: number; save_rate: number | null;
+  };
+  progress: {
+    days: { date: string; reviews: number; first_try: number }[];
+    total: number;
+    success_30d: number | null;
+    reviews_30d: number;
+    success_previous_30d: number | null;
+  };
+};
 
 /** How an exercise went, which decides the spaced-repetition rating. */
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
